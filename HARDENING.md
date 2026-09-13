@@ -42,14 +42,16 @@ exhausted.
    not found, driver/init failure, or similar hardware problem can look like
    a normal shutdown to systemd.
 
-4. **Mid-run SDR glitches in WSPR can spin forever without reinitializing
-   the device.**
-   The SDR object is created once at the start of the WSPR capture loop and
-   then reused across all bands. When a per-band exception occurs, the
-   current code logs the error and `continue`s to the next band instead of
-   reopening or replacing the RTL-SDR handle. In practice, that means a
-   wedged or partially failed USB device can cause repeated band-by-band
-   failures for the entire run.
+4. **RESOLVED — Mid-run SDR glitches in WSPR can spin forever without
+   reinitializing the device.**
+   [`src/neo_wspr/wspr/capture.py`](src/neo_wspr/wspr/capture.py) now closes
+   and reopens the RTL-SDR handle whenever a per-band capture raises,
+   instead of reusing the same (possibly wedged) handle for the rest of the
+   run. A consecutive-failure counter resets on each successful band and
+   caps out after `WsprCapture._MAX_CONSECUTIVE_SDR_FAILURES` (5) failures
+   in a row, at which point the capture loop gives up rather than looping
+   forever reopening a permanently dead device (the process then exits per
+   item 3's non-zero-exit handling, once that is also addressed).
 
 ## High — unbounded on-disk growth
 
@@ -121,7 +123,8 @@ exhausted.
 
 1. Make the APRS/WSPR capture loops detect dead subprocesses or failed
    devices and either restart the subsystem or exit non-zero so systemd can
-   remediate the service (#1-4).
+   remediate the service (#1-3). ~~Reinitialize the RTL-SDR handle after a
+   mid-run glitch instead of reusing a wedged one (#4).~~ Done — see #4.
 2. ~~Add rotation or size limits to `adsb_aircraft.jsonl` and
    `wspr_spots.jsonl` (#5-6).~~ Done — see #5-7.
 3. ~~Publish complete systemd units for all three modes, including backoff and

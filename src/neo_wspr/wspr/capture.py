@@ -50,6 +50,11 @@ class WsprCapture:
     JSON-lines file under the provided `data_dir`.
     """
 
+    # After this many consecutive per-band capture failures, the RTL-SDR
+    # handle is assumed to be wedged beyond repair via reinit; give up
+    # instead of reopening it forever. See HARDENING.md item 4.
+    _MAX_CONSECUTIVE_SDR_FAILURES = 5
+
     def __init__(
         self,
         bands_hz: list[int] | None = None,
@@ -202,6 +207,7 @@ class WsprCapture:
                         LOG.info("WSPR sync: %d seconds remaining", remaining)
                 LOG.info("WSPR synchronization complete - starting capture")
 
+            consecutive_sdr_failures = 0
             while not self._stop_event.is_set():
                 for band_hz in self.bands_hz:
                     if self._stop_event.is_set():
@@ -369,8 +375,41 @@ class WsprCapture:
                             ):
                                 self._handle_spot(spot, band_hz)
 
+                        consecutive_sdr_failures = 0
+
                     except Exception as exc:
                         LOG.error("Error capturing band %s: %s", band_hz, exc)
+                        consecutive_sdr_failures += 1
+                        if (
+                            consecutive_sdr_failures
+                            > self._MAX_CONSECUTIVE_SDR_FAILURES
+                        ):
+                            LOG.error(
+                                "RTL-SDR failed %d times in a row; giving up "
+                                "instead of reinitializing again",
+                                consecutive_sdr_failures,
+                            )
+                            raise
+                        try:
+                            try:
+                                sdr.close()
+                            except Exception:
+                                LOG.debug(
+                                    "Error closing RTL-SDR device before reinit",
+                                    exc_info=True,
+                                )
+                            sdr = RtlSdr()  # type: ignore[operator]
+                            LOG.info(
+                                "Reinitialized RTL-SDR device after error on "
+                                "band %s",
+                                band_hz,
+                            )
+                        except Exception as reopen_exc:
+                            LOG.error(
+                                "Failed to reinitialize RTL-SDR device: %s",
+                                reopen_exc,
+                            )
+                            raise
                         continue
 
         except Exception as exc:

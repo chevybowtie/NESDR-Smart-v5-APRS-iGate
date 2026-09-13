@@ -240,6 +240,153 @@ def test_capture_loop_no_devices_found(monkeypatch, tmp_path: Path):
     assert cap.is_running() is False
 
 
+class _FlakyThenOkRtlSdr:
+    """Fake RTL-SDR whose first instance fails to tune, second succeeds.
+
+    Simulates the mid-run glitch described in HARDENING.md item 4: a
+    transient tuning failure on one band should cause the device handle to
+    be reopened rather than being reused indefinitely.
+    """
+
+    created: list["_FlakyThenOkRtlSdr"] = []
+
+    def __init__(self) -> None:
+        _FlakyThenOkRtlSdr.created.append(self)
+        self.ordinal = len(_FlakyThenOkRtlSdr.created)
+        self.closed = False
+        self.center_freq: int | None = None
+        self.sample_rate: int | None = None
+        self.gain: int | None = None
+        self.read_calls = 0
+
+    @staticmethod
+    def get_device_count() -> int:
+        return 1
+
+    def set_center_freq(self, freq: int) -> None:
+        if self.ordinal == 1:
+            raise RuntimeError("simulated tuner glitch")
+        self.center_freq = freq
+
+    def set_sample_rate(self, rate: int) -> None:
+        self.sample_rate = rate
+
+    def set_gain(self, gain: int) -> None:
+        self.gain = gain
+
+    def read_samples(self, num_samples: int):
+        self.read_calls += 1
+        return [complex(0.2, -0.1) for _ in range(8)]
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def test_capture_loop_reopens_sdr_after_band_failure(
+    monkeypatch, tmp_path: Path, caplog
+) -> None:
+    caplog.set_level(logging.CRITICAL, logger="neo_wspr.wspr.capture")
+
+    _FlakyThenOkRtlSdr.created.clear()
+    _patch_rtlsdr_classes(monkeypatch, _FlakyThenOkRtlSdr)
+
+    cfg = _station_cfg()
+    cap = WsprCapture(
+        bands_hz=[14080000],
+        capture_duration_s=5,
+        data_dir=tmp_path / "data",
+        station_config=cfg,
+    )
+
+    fake_times = iter([60.0, 1000.0, 1000.0, 1000.0, 1010.0])
+    monkeypatch.setattr(time, "time", lambda: next(fake_times, 1010.0))
+
+    def _fake_run_wsprd_subprocess(self, iq_data, band_hz, keep_temp=False):
+        assert iq_data
+        cap._stop_event.set()
+        yield {
+            "timestamp": "2025-11-08 12:34:00",
+            "call": "K1ABC",
+            "grid": "FN42",
+            "snr_db": -12,
+        }
+
+    monkeypatch.setattr(
+        decoder_module.WsprDecoder, "run_wsprd_subprocess", _fake_run_wsprd_subprocess
+    )
+
+    cap._capture_loop()
+
+    # The wedged first handle was replaced with a fresh one, which is the
+    # one that actually tuned and read samples.
+    assert len(_FlakyThenOkRtlSdr.created) == 2
+    first, second = _FlakyThenOkRtlSdr.created
+    assert first.closed is True
+    assert second.center_freq == 14080000
+    assert second.read_calls >= 1
+    assert second.closed is True
+
+    spots_file = tmp_path / "data" / "wspr_spots.jsonl"
+    persisted = json.loads(spots_file.read_text(encoding="utf-8").strip())
+    assert persisted["call"] == "K1ABC"
+
+
+class _AlwaysFailRtlSdr:
+    """Fake RTL-SDR that always fails to tune, simulating a wedged device."""
+
+    created: list["_AlwaysFailRtlSdr"] = []
+
+    def __init__(self) -> None:
+        _AlwaysFailRtlSdr.created.append(self)
+        self.closed = False
+
+    @staticmethod
+    def get_device_count() -> int:
+        return 1
+
+    def set_center_freq(self, freq: int) -> None:
+        raise RuntimeError("simulated wedged tuner")
+
+    def set_sample_rate(self, rate: int) -> None:
+        pass
+
+    def set_gain(self, gain: int) -> None:
+        pass
+
+    def read_samples(self, num_samples: int):
+        return []
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def test_capture_loop_gives_up_after_repeated_sdr_failures(
+    monkeypatch, tmp_path: Path, caplog
+) -> None:
+    caplog.set_level(logging.CRITICAL, logger="neo_wspr.wspr.capture")
+
+    _AlwaysFailRtlSdr.created.clear()
+    _patch_rtlsdr_classes(monkeypatch, _AlwaysFailRtlSdr)
+
+    monkeypatch.setattr(time, "time", lambda: 60.0)
+
+    cap = WsprCapture(
+        bands_hz=[14080000],
+        capture_duration_s=5,
+        data_dir=tmp_path / "data",
+    )
+
+    cap._capture_loop()
+
+    # One initial handle plus one reopen per failure up to the cap; the
+    # failure that pushes the count past the cap gives up without reopening
+    # again, instead of spinning on a permanently wedged device.
+    expected_instances = WsprCapture._MAX_CONSECUTIVE_SDR_FAILURES + 1
+    assert len(_AlwaysFailRtlSdr.created) == expected_instances
+    assert all(sdr.closed for sdr in _AlwaysFailRtlSdr.created)
+    assert cap.is_running() is False
+
+
 def test_start_is_idempotent_and_stop_without_start_is_safe(tmp_path: Path):
     cap = WsprCapture(bands_hz=[14080000], data_dir=tmp_path / "data")
 
