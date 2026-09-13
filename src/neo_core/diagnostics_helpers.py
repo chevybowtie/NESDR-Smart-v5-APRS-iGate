@@ -1,7 +1,4 @@
-"""Shared helpers for connectivity and resource diagnostics.
-
-This module was migrated from neo_rx.diagnostics_helpers.
-"""
+"""Shared helpers for connectivity and resource diagnostics."""
 
 from __future__ import annotations
 

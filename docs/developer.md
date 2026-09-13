@@ -38,7 +38,7 @@ python3 -m venv .venv-smoke
 # install any runtime deps reported on import
 .venv-smoke/bin/pip install tomli_w numpy pyrtlsdr requests
 # quick import checks
-.venv-smoke/bin/python -c "import importlib; importlib.import_module('neo_rx'); print('neo_rx OK')"
+.venv-smoke/bin/python -c "import importlib; importlib.import_module('neo_core'); print('neo_core OK')"
 # CLI smoke
 .venv-smoke/bin/neo-rx --version
 ```

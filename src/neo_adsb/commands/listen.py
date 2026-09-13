@@ -216,9 +216,9 @@ def run_listen(args: Namespace) -> int:
         # Pause display updates for 3 seconds
         stats["pause_until"] = time.monotonic() + 3.0
         try:
-            import neo_rx
+            import neo_core
 
-            version = getattr(neo_rx, "__version__", "unknown")
+            version = getattr(neo_core, "__version__", "unknown")
             print(f"\n{'=' * 40}\nneo-rx {version}\n{'=' * 40}\n", flush=True)
         except ImportError:
             print(f"\n{'=' * 40}\nneo-rx\n{'=' * 40}\n", flush=True)

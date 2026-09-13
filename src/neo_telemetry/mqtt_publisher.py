@@ -23,12 +23,6 @@ try:
 except Exception:  # pragma: no cover - optional dependency
     mqtt = None  # type: ignore[assignment]
 
-# Allow tests to monkeypatch via neo_rx.telemetry.mqtt_publisher
-try:  # pragma: no cover - shim may not be present
-    from neo_rx.telemetry import mqtt_publisher as shim
-except Exception:
-    shim = None  # type: ignore[assignment]
-
 
 LOG = logging.getLogger(__name__)
 
@@ -41,14 +35,12 @@ class MqttPublisher:
         buffer_dir: Optional[Path] = None,
         max_buffer_size: int = 10000,
     ) -> None:
-        client_ns = getattr(shim, "mqtt", None) or mqtt
-        time_ns = getattr(shim, "time", None) or _time
-        if client_ns is None:
+        if mqtt is None:
             raise ImportError("paho-mqtt is required for MqttPublisher")
         self._host = host
         self._port = port
-        self._client = client_ns.Client()
-        self._time = time_ns
+        self._client = mqtt.Client()
+        self._time = _time
         self._connected = False
         self.topic: Optional[str] = None  # Default topic for publishing
         # wire basic callbacks to track connection state

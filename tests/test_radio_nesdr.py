@@ -7,8 +7,8 @@ from typing import Any
 
 import pytest
 
-from neo_rx.radio.base import RadioError, RadioSettings
-from neo_rx.radio import nesdr
+from neo_core.radio.base import RadioError, RadioSettings
+from neo_core.radio import nesdr
 
 
 class _DummySdr:

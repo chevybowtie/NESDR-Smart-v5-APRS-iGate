@@ -3,12 +3,8 @@ import logging
 import os
 import sys
 import time
-from typing import List
 
 from neo_core.rotation import build_weekly_rotating_handler, resolve_retention_weeks
-
-# Temporary imports to delegate to existing implementation during refactor
-from neo_rx.cli import main as legacy_main
 
 # `neo-rx.log` rotates weekly; override the retention window (in weeks) via
 # this environment variable. See HARDENING.md item 7.
@@ -36,7 +32,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="neo-rx", description="Unified CLI for APRS, WSPR, and ADS-B tools"
     )
     try:
-        from neo_rx import __version__
+        from neo_core import __version__
     except ImportError:
         __version__ = "0.2.3"
     parser.add_argument("--version", action="version", version=f"neo-rx {__version__}")
@@ -136,6 +132,9 @@ def build_parser() -> argparse.ArgumentParser:
     wspr_diag = wspr_sub.add_parser("diagnostics", help="Run WSPR diagnostics")
     _add_common_flags(wspr_diag)
     wspr_diag.add_argument("--band", help="Band to validate (MHz)")
+    wspr_diag.add_argument(
+        "--verbose", action="store_true", help="Show extended diagnostic information"
+    )
 
     wspr_find = wspr_sub.add_parser(
         "find-devices", help="List connected RTL-SDR devices and serial numbers"
@@ -242,8 +241,7 @@ def main(argv: list[str] | None = None) -> int:
 
                 base_path = Path(base)
             else:
-                # Fallback to legacy location via neo_rx.config
-                from neo_rx import config as config_module
+                from neo_core import config as config_module
 
                 base_path = config_module.get_data_dir()
             subdir = (mode or "aprs").strip().lower()
@@ -280,7 +278,6 @@ def main(argv: list[str] | None = None) -> int:
     # Ensure logging is configured before delegating to subcommands
     _configure_logging(getattr(args, "log_level", None), getattr(args, "mode", None))
 
-    # Delegate to existing neo_rx CLI until mode-specific refactor completes
     if args.mode == "aprs":
         if args.verb == "listen":
             from neo_aprs.commands.listen import run_listen as aprs_run_listen  # type: ignore[import]
@@ -306,11 +303,10 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("Unknown APRS verb")
     elif args.mode == "wspr":
         if args.verb == "setup":
-            # No dedicated legacy setup; keep existing diagnostics mapping
-            argv2: List[str] = ["wspr", "--diagnostics"]
-            if getattr(args, "json", False):
-                argv2.append("--json")
-            return legacy_main(argv2)
+            # No dedicated WSPR setup wizard yet; keep existing diagnostics mapping
+            from neo_wspr.commands.diagnostics import run_diagnostics  # type: ignore[import]
+
+            return run_diagnostics(args)
         elif args.verb == "listen":
             from neo_wspr.commands.listen import run_listen  # type: ignore[import]
 

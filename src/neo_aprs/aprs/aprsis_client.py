@@ -1,7 +1,4 @@
-"""Minimal APRS-IS client for uploading packets.
-
-Migrated from neo_rx.aprs.aprsis_client.
-"""
+"""Minimal APRS-IS client for uploading packets."""
 
 from __future__ import annotations
 import io
@@ -12,7 +9,7 @@ from typing import Callable, Optional
 import logging
 
 try:
-    from neo_rx import __version__
+    from neo_core import __version__
 except ImportError:
     __version__ = "0.2.2"
 

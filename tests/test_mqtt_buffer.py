@@ -4,7 +4,7 @@ import json
 import types
 
 
-import neo_rx.telemetry.mqtt_publisher as mp
+import neo_telemetry.mqtt_publisher as mp
 
 
 class MockClient:
@@ -42,7 +42,7 @@ class MockClient:
 
 def test_buffer_message_when_not_connected(monkeypatch, tmp_path):
     """When disconnected, messages should be buffered to disk."""
-    monkeypatch.setattr(mp.time, "sleep", lambda x: None)
+    monkeypatch.setattr(mp._time, "sleep", lambda x: None)
 
     # Client that never connects
     behavior = {"connect_fail_times": 999}
@@ -66,7 +66,7 @@ def test_buffer_message_when_not_connected(monkeypatch, tmp_path):
 
 def test_drain_buffer_on_connect(monkeypatch, tmp_path):
     """When connection is established, buffered messages should be sent."""
-    monkeypatch.setattr(mp.time, "sleep", lambda x: None)
+    monkeypatch.setattr(mp._time, "sleep", lambda x: None)
 
     # Create a queue with one message
     queue_dir = tmp_path / "queue"
@@ -93,7 +93,7 @@ def test_drain_buffer_on_connect(monkeypatch, tmp_path):
 
 def test_buffer_rotation_at_capacity(monkeypatch, tmp_path):
     """When buffer reaches max size, oldest messages should be dropped."""
-    monkeypatch.setattr(mp.time, "sleep", lambda x: None)
+    monkeypatch.setattr(mp._time, "sleep", lambda x: None)
 
     behavior = {"connect_fail_times": 999}
     monkeypatch.setattr(
@@ -123,7 +123,7 @@ def test_buffer_rotation_at_capacity(monkeypatch, tmp_path):
 
 def test_partial_drain_on_publish_failure(monkeypatch, tmp_path):
     """If some buffered messages fail to publish, they should remain in buffer."""
-    monkeypatch.setattr(mp.time, "sleep", lambda x: None)
+    monkeypatch.setattr(mp._time, "sleep", lambda x: None)
 
     # Create queue with 3 messages
     queue_dir = tmp_path / "queue"

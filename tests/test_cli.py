@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import logging.handlers
 from collections.abc import Iterator
 
 import pytest
@@ -15,7 +16,7 @@ except ImportError:
     APRSISClientError = Exception  # type: ignore
 
 try:
-    from neo_rx.aprs.kiss_client import KISSCommand
+    from neo_aprs.aprs.kiss_client import KISSCommand
 except ImportError:
     KISSCommand = object  # type: ignore
 
@@ -29,7 +30,7 @@ except ImportError:
         return None
 
 
-import neo_rx.cli as cli
+import neo_core.cli as cli
 
 
 def test_cli_version_flag(capsys) -> None:
@@ -106,14 +107,22 @@ def test_cli_aprs_setup_help(capsys) -> None:
     assert "--non-interactive" in captured.out
 
 
-def test_resolve_log_level_prefers_argument(monkeypatch) -> None:
-    monkeypatch.delenv("NEO_RX_LOG_LEVEL", raising=False)
-    assert cli._resolve_log_level(" 42 ") == 42
+def test_log_level_argument_overrides_env(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("NEO_RX_LOG_LEVEL", "error")
+    monkeypatch.setenv("NEO_RX_DATA_DIR", str(tmp_path))
+
+    cli.main(["adsb", "find-devices", "--log-level", "debug"])
+
+    assert logging.getLogger().getEffectiveLevel() == logging.DEBUG
 
 
-def test_resolve_log_level_falls_back_to_env(monkeypatch) -> None:
+def test_log_level_falls_back_to_env(monkeypatch, tmp_path) -> None:
     monkeypatch.setenv("NEO_RX_LOG_LEVEL", "debug")
-    assert cli._resolve_log_level(None) == logging.DEBUG
+    monkeypatch.setenv("NEO_RX_DATA_DIR", str(tmp_path))
+
+    cli.main(["adsb", "find-devices"])
+
+    assert logging.getLogger().getEffectiveLevel() == logging.DEBUG
 
 
 def test_configure_logging_handles_oserror(monkeypatch) -> None:
@@ -126,21 +135,20 @@ def test_configure_logging_handles_oserror(monkeypatch) -> None:
         def mkdir(self, *_, **__):
             raise OSError("boom")
 
-    broken = BrokenPath()
-    monkeypatch.setattr(cli.config_module, "get_data_dir", lambda: broken)
+    monkeypatch.setattr("neo_core.config.get_data_dir", lambda: BrokenPath())
 
-    calls: dict[str, object] = {}
+    # No --data-dir: _configure_logging falls back to neo_core.config.get_data_dir(),
+    # which is patched to fail; startup must not crash (exit code is whatever
+    # find-devices itself returns, independent of the logging setup failure),
+    # and logging should fall back to the stream-only handler.
+    cli.main(["adsb", "find-devices"])
 
-    def fake_basic_config(**kwargs):
-        calls.update(kwargs)
-
-    monkeypatch.setattr(cli.logging, "basicConfig", fake_basic_config)
-
-    cli._configure_logging(None)
-
-    handlers = calls.get("handlers")
-    assert isinstance(handlers, list)
-    assert len(handlers) == 1
+    file_handlers = [
+        h
+        for h in logging.getLogger().handlers
+        if isinstance(h, logging.handlers.TimedRotatingFileHandler)
+    ]
+    assert not file_handlers
 
 
 def test_main_errors_on_unknown_args(capsys) -> None:

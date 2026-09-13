@@ -285,7 +285,7 @@ neo-rx aprs --help
 neo-rx wspr --help
 
 # Test imports
-python -c "import neo_core; import neo_aprs; import neo_wspr; import neo_adsb; import neo_telemetry; import neo_rx"
+python -c "import neo_core; import neo_aprs; import neo_wspr; import neo_adsb; import neo_telemetry"
 
 # Cleanup
 deactivate

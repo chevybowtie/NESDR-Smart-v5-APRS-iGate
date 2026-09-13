@@ -71,7 +71,7 @@ class TestApplyPpmToRadio:
 
 
 class TestPersistPpmToConfig:
-    @patch("neo_rx.config", create=True)
+    @patch("neo_core.config", create=True)
     def test_successful_persist(self, mock_config):
         mock_cfg = MagicMock()
         mock_config.load_config.return_value = mock_cfg

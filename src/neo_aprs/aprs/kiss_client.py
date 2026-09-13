@@ -1,7 +1,4 @@
-"""Minimal KISS TCP client for connecting to Direwolf.
-
-Migrated from neo_rx.aprs.kiss_client.
-"""
+"""Minimal KISS TCP client for connecting to Direwolf."""
 
 from __future__ import annotations
 import socket

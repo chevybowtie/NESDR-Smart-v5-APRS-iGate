@@ -11,9 +11,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, cast
 
-# Import version from neo_rx package to maintain compatibility during migration
 try:
-    from neo_rx import __version__
+    from neo_core import __version__
 except ImportError:
     __version__ = "0.2.2"  # Fallback during development
 

@@ -408,7 +408,7 @@ def _maybe_render_direwolf_config(config: StationConfig, target_dir: Path) -> No
 def _load_direwolf_template() -> str | None:
     try:
         return (
-            resources.files("neo_rx.templates")
+            resources.files("neo_aprs.templates")
             .joinpath("direwolf.conf")
             .read_text(encoding="utf-8")
         )

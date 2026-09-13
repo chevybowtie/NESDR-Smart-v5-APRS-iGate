@@ -38,7 +38,10 @@ direwolf = [
 
 [tool.setuptools]
 package-dir = {"neo_aprs" = "."}
-packages = ["neo_aprs", "neo_aprs.aprs", "neo_aprs.commands"]
+packages = ["neo_aprs", "neo_aprs.aprs", "neo_aprs.commands", "neo_aprs.templates"]
+
+[tool.setuptools.package-data]
+neo_aprs = ["templates/direwolf.conf"]
 
 [tool.pytest.ini_options]
 addopts = "-ra"

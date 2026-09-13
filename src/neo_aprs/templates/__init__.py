@@ -1,4 +1,4 @@
-"""Embedded templates shipped with neo_rx."""
+"""Embedded templates shipped with neo_aprs."""
 
 from importlib import resources
 

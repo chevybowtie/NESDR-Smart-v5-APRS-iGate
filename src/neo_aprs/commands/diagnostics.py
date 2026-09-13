@@ -31,7 +31,7 @@ except ImportError:  # pragma: no cover - fallback for older runtimes
     if TYPE_CHECKING:
         # Give static analyzers an absolute import path for the terminal helpers.
         # This helps editors/linters (pyright, mypy) recognize the functions.
-        from neo_rx.term import supports_color, status_label  # type: ignore
+        from neo_core.term import supports_color, status_label  # type: ignore
 
 SectionStatus = Literal["ok", "warning", "error", "info"]
 
@@ -42,7 +42,7 @@ logger.addHandler(logging.NullHandler())
 
 def _prepare_rtlsdr() -> None:
     try:
-        compat_pkg = importlib.import_module("neo_rx._compat")
+        compat_pkg = importlib.import_module("neo_core._compat")
     except ModuleNotFoundError:  # pragma: no cover - shim missing only in broken envs
         return
 
@@ -56,12 +56,12 @@ def _package_version() -> str:
     # package at function time avoids import-order problems during static
     # analysis while still returning the centralized value at runtime.
     try:
-        from neo_rx import __version__ as ver
+        from neo_core import __version__ as ver
 
         return ver
     except Exception:
         try:
-            return importlib_metadata.version("neo-rx")
+            return importlib_metadata.version("neo-core")
         except importlib_metadata.PackageNotFoundError:
             return "0.0.0"
 

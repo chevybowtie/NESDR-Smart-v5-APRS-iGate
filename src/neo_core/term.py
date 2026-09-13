@@ -1,7 +1,4 @@
-"""Terminal helpers for optional colorized output and keyboard input.
-
-Migrated from neo_rx.term to neo_core.term.
-"""
+"""Terminal helpers for optional colorized output and keyboard input."""
 
 from __future__ import annotations
 

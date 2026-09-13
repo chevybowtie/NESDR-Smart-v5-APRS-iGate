@@ -83,14 +83,19 @@ exhausted.
    `Restart=on-failure` doesn't catch the failure modes in items 1 and 3
    until those are fixed.
 
-9. **Legacy duplicate package (`src/neo_rx/`) remains a compatibility-risk
-   drift point.**
-   The active entry point is [`src/neo_core/cli.py`](src/neo_core/cli.py), but
-   the legacy tree in [`src/neo_rx/`](src/neo_rx/) still exists and some
-   modules continue to import/version-check it as a fallback. That is not the
-   main runtime failure mode today, but it is a genuine maintenance risk:
-   future fixes can land in one tree without the other, creating confusing
-   "I already fixed that" bugs later.
+9. **RESOLVED — Legacy duplicate package (`src/neo_rx/`) was a
+   compatibility-risk drift point.**
+   `src/neo_rx/` has been removed entirely. The handful of real
+   implementations that hadn't yet been migrated (SDR backend abstractions,
+   the `pkg_resources`-patching rtlsdr shim, the Direwolf template, and six
+   WSPR modules that had already silently diverged from their
+   `src/neo_wspr/wspr/` counterparts) were consolidated into
+   [`neo_core`](src/neo_core/), [`neo_aprs`](src/neo_aprs/), and
+   [`neo_wspr`](src/neo_wspr/). [`src/neo_core/cli.py`](src/neo_core/cli.py) no
+   longer imports `neo_rx` for version reporting, config fallback, or CLI
+   delegation, and the `neo-rx` distribution is now a pure meta-package
+   (console scripts + pinned deps on the five sub-packages, no code of its
+   own).
 
 10. **RESOLVED — No disk-space health check was surfaced in diagnostics.**
     All three diagnostics commands (APRS, WSPR, ADS-B) now report free disk
@@ -121,8 +126,8 @@ exhausted.
    `wspr_spots.jsonl` (#5-6).~~ Done — see #5-7.
 3. ~~Publish complete systemd units for all three modes, including backoff and
    restart timing guidance (#8).~~ Done — see #8.
-4. Fold or remove the legacy `neo_rx` package once compatibility imports are
-   no longer needed (#9).
+4. ~~Fold or remove the legacy `neo_rx` package once compatibility imports are
+   no longer needed (#9).~~ Done — see #9.
 
 ## Bottom line
 

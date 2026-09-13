@@ -65,7 +65,7 @@ def persist_ppm_to_config(ppm: float, config_path: str | None = None) -> None:
     location otherwise.
     """
     try:
-        from neo_rx import config as config_module
+        from neo_core import config as config_module
     except Exception:
         LOG.error("Configuration module unavailable; cannot write ppm to config")
         raise RuntimeError("Configuration module not available")

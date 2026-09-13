@@ -1,7 +1,4 @@
-"""Utilities for decoding AX.25 frames carried inside KISS payloads.
-
-Migrated from neo_rx.aprs.ax25.
-"""
+"""Utilities for decoding AX.25 frames carried inside KISS payloads."""
 
 from __future__ import annotations
 from dataclasses import dataclass

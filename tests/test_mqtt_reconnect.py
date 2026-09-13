@@ -5,7 +5,7 @@ from argparse import Namespace
 
 import pytest
 
-import neo_rx.telemetry.mqtt_publisher as mp
+import neo_telemetry.mqtt_publisher as mp
 
 
 class MockClient:
@@ -50,7 +50,7 @@ def _patch_client(monkeypatch, behavior):
 
 
 def test_connect_eventually_succeeds(monkeypatch, tmp_path):
-    monkeypatch.setattr(mp.time, "sleep", lambda _x: None)
+    monkeypatch.setattr(mp._time, "sleep", lambda _x: None)
     _patch_client(monkeypatch, {"connect_fail_times": 2})
 
     pub = mp.MqttPublisher(host="fake", port=1883, buffer_dir=tmp_path)
@@ -61,7 +61,7 @@ def test_connect_eventually_succeeds(monkeypatch, tmp_path):
 
 
 def test_connect_exhausts_retries(monkeypatch, tmp_path):
-    monkeypatch.setattr(mp.time, "sleep", lambda _x: None)
+    monkeypatch.setattr(mp._time, "sleep", lambda _x: None)
     _patch_client(monkeypatch, {"connect_fail_times": 10})
 
     pub = mp.MqttPublisher(host="fake", port=1883, buffer_dir=tmp_path)
@@ -73,7 +73,7 @@ def test_connect_exhausts_retries(monkeypatch, tmp_path):
 
 
 def test_publish_retries_after_failure(monkeypatch, tmp_path):
-    monkeypatch.setattr(mp.time, "sleep", lambda _x: None)
+    monkeypatch.setattr(mp._time, "sleep", lambda _x: None)
     _patch_client(monkeypatch, {"publish_fail_times": 1})
 
     pub = mp.MqttPublisher(host="fake", port=1883, buffer_dir=tmp_path)

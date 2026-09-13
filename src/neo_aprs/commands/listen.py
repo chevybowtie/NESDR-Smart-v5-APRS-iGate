@@ -28,7 +28,7 @@ from neo_aprs.aprs.kiss_client import KISSClient, KISSClientConfig, KISSClientEr
 from neo_core.radio.capture import AudioCaptureError, RtlFmAudioCapture, RtlFmConfig  # type: ignore[import]
 
 try:
-    from neo_rx import __version__ as _SOFTWARE_VERSION
+    from neo_core import __version__ as _SOFTWARE_VERSION
 except ImportError:
     _SOFTWARE_VERSION = "0.2.2"
 

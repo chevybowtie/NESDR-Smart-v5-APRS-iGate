@@ -12,9 +12,9 @@ import pytest
 
 from neo_aprs.commands import listen
 from neo_core.config import StationConfig
-from neo_rx.radio.capture import AudioCaptureError
+from neo_core.radio.capture import AudioCaptureError
 from neo_aprs.aprs.aprsis_client import APRSISClientError
-from neo_rx.aprs.kiss_client import KISSClientError
+from neo_aprs.aprs.kiss_client import KISSClientError
 
 
 def _patch_signal(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -382,7 +382,7 @@ def test_run_listen_receive_only_once(monkeypatch, tmp_path, caplog) -> None:
         def kill(self) -> None:
             self.terminated = True
 
-    from neo_rx.aprs.kiss_client import KISSFrame, KISSCommand
+    from neo_aprs.aprs.kiss_client import KISSFrame, KISSCommand
 
     class DummyKISSClient:
         def __init__(self, *_: object, **__: object) -> None:
@@ -483,7 +483,7 @@ def test_apply_software_tocall_before_send(monkeypatch, tmp_path, caplog) -> Non
         def kill(self) -> None:
             self.terminated = True
 
-    from neo_rx.aprs.kiss_client import KISSFrame, KISSCommand
+    from neo_aprs.aprs.kiss_client import KISSFrame, KISSCommand
 
     class DummyKISSClient:
         def __init__(self, *_: object, **__: object) -> None:
@@ -877,7 +877,7 @@ def test_run_listen_skips_bad_frame(monkeypatch, tmp_path, caplog) -> None:
         def kill(self) -> None:
             return None
 
-    from neo_rx.aprs.kiss_client import KISSCommand, KISSFrame
+    from neo_aprs.aprs.kiss_client import KISSCommand, KISSFrame
 
     class DummyKISSClient:
         def __init__(self, *_: object, **__: object) -> None:

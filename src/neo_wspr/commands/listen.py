@@ -149,9 +149,9 @@ def run_listen(args: Namespace) -> int:
                     ),
                     "v": lambda: (
                         print(
-                            f"\nneo-rx {__import__('neo_rx').__version__}\n", flush=True
+                            f"\nneo-rx {__import__('neo_core').__version__}\n", flush=True
                         )
-                        if hasattr(__import__("neo_rx"), "__version__")
+                        if hasattr(__import__("neo_core"), "__version__")
                         else print("\nneo-rx\n", flush=True)
                     ),
                     "s": _emit_wspr_summary,

@@ -7,13 +7,12 @@ from typing import Any
 
 import pytest
 
-from neo_rx.radio.capture import (  # type: ignore[import]
+from neo_core.radio.capture import (
     AudioCaptureError,
     RtlFmAudioCapture,
     RtlFmConfig,
 )
 
-# Since neo_rx.radio.capture is a shim, patch the actual implementation
 CAPTURE_MODULE = "neo_core.radio.capture"
 
 

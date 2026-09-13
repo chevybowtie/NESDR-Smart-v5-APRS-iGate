@@ -78,7 +78,7 @@ class RotatingJsonlWriter:
     def write_line(self, line: str) -> None:
         """Append a single line (without a trailing newline) to the file."""
         record = logging.LogRecord(
-            name="neo_rx.rotation",
+            name="neo_core.rotation",
             level=logging.INFO,
             pathname="",
             lineno=0,

@@ -1,4 +1,5 @@
 import json
+import logging
 import sys
 import time
 from pathlib import Path
@@ -151,7 +152,9 @@ def _patch_rtlsdr_classes(monkeypatch, fake_class) -> None:
     monkeypatch.setattr(rtlsdr_module, "RtlSdrAio", fake_class, raising=False)
 
 
-def test_capture_loop_tunes_reads_and_decodes_one_band(monkeypatch, tmp_path: Path):
+def test_capture_loop_tunes_reads_and_decodes_one_band(
+    monkeypatch, tmp_path: Path, caplog
+) -> None:
     """Exercise the real tune -> read_samples -> decode sequence in _capture_loop.
 
     This is the code that actually talks to pyrtlsdr (set_center_freq,
@@ -160,22 +163,34 @@ def test_capture_loop_tunes_reads_and_decodes_one_band(monkeypatch, tmp_path: Pa
     entirely via an injected capture_fn. Mocks the rtlsdr binding and the
     wsprd decoder so the test is deterministic and needs no hardware.
     """
+    # _capture_loop() logs at INFO before reaching the fake-time sequence below,
+    # and logging.LogRecord construction calls time.time() -- if an earlier
+    # test in the suite has already raised the root logger to INFO (e.g. via
+    # neo_core.cli.main()), those LOG.info() calls would silently consume
+    # slots from fake_times. Force this logger quiet regardless of ambient
+    # global logging state so the sequence below is deterministic.
+    caplog.set_level(logging.CRITICAL, logger="neo_wspr.wspr.capture")
+
     _SyncFakeRtlSdr.created.clear()
     _patch_rtlsdr_classes(monkeypatch, _SyncFakeRtlSdr)
 
-    # Schedule-sync uses time.time() to align to the next even WSPR minute;
-    # feed a sequence that skips the (real-time) wait and then deterministically
-    # ends the synchronous read loop after exactly one read_samples() call.
-    fake_times = iter([60.0, 1000.0, 1000.0, 1000.0, 1010.0])
-    monkeypatch.setattr(time, "time", lambda: next(fake_times, 1010.0))
-
     cfg = _station_cfg()
+    # WsprCapture.__init__ builds a RotatingJsonlWriter, which constructs a
+    # stdlib TimedRotatingFileHandler that calls time.time() once to compute
+    # its next rollover -- patch time.time() only after construction so that
+    # real call doesn't consume a slot from the fake sequence below.
     cap = WsprCapture(
         bands_hz=[14080000],
         capture_duration_s=5,
         data_dir=tmp_path / "data",
         station_config=cfg,
     )
+
+    # Schedule-sync uses time.time() to align to the next even WSPR minute;
+    # feed a sequence that skips the (real-time) wait and then deterministically
+    # ends the synchronous read loop after exactly one read_samples() call.
+    fake_times = iter([60.0, 1000.0, 1000.0, 1000.0, 1010.0])
+    monkeypatch.setattr(time, "time", lambda: next(fake_times, 1010.0))
 
     def _fake_run_wsprd_subprocess(self, iq_data, band_hz, keep_temp=False):
         assert iq_data  # captured IQ bytes were actually handed to the decoder

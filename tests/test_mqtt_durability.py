@@ -3,7 +3,7 @@
 import types
 
 
-import neo_rx.telemetry.mqtt_publisher as mp
+import neo_telemetry.mqtt_publisher as mp
 
 
 class MockClient:
@@ -45,7 +45,7 @@ class MockClient:
 
 def test_queue_persists_across_restart(monkeypatch, tmp_path):
     """Messages enqueued before restart are published after restart."""
-    monkeypatch.setattr(mp.time, "sleep", lambda x: None)
+    monkeypatch.setattr(mp._time, "sleep", lambda x: None)
 
     # Use a publisher to enqueue messages (no connect)
     monkeypatch.setattr(mp, "mqtt", types.SimpleNamespace(Client=lambda: MockClient()))
@@ -70,7 +70,7 @@ def test_queue_persists_across_restart(monkeypatch, tmp_path):
 
 def test_partial_delivery_on_restart_leaves_failed(monkeypatch, tmp_path):
     """If some publishes fail during drain, failed messages remain in queue."""
-    monkeypatch.setattr(mp.time, "sleep", lambda x: None)
+    monkeypatch.setattr(mp._time, "sleep", lambda x: None)
 
     # Enqueue three messages
     monkeypatch.setattr(mp, "mqtt", types.SimpleNamespace(Client=lambda: MockClient()))

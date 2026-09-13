@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from queue import Queue
 from typing import cast
 
-from neo_rx.aprs.kiss_client import KISSClient, KISSClientError
+from neo_aprs.aprs.kiss_client import KISSClient, KISSClientError
 from neo_aprs.commands import listen
 
 

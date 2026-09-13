@@ -317,7 +317,6 @@ def test_listen_quiet_mode_suppresses_aircraft_display(
 def test_listen_mqtt_failure_continues_without_publisher(
     monkeypatch, tmp_path: Path, caplog
 ) -> None:
-    import neo_rx.telemetry.mqtt_publisher  # noqa: F401
     from neo_telemetry import mqtt_publisher
 
     json_path = tmp_path / "aircraft.json"

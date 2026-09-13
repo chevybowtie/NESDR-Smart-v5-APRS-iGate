@@ -1,7 +1,4 @@
-"""Small time utilities used by CLI and helpers.
-
-Migrated from neo_rx.timeutils.
-"""
+"""Small time utilities used by CLI and helpers."""
 
 from __future__ import annotations
 
