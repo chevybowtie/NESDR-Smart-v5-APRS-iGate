@@ -82,6 +82,12 @@ class WsprCapture:
         self._running = False
         self._thread: Optional[threading.Thread] = None
         self._stop_event = threading.Event()
+        # True when _capture_loop() exited on its own due to an
+        # unrecoverable error (missing library/device, wedged SDR) rather
+        # than a caller-initiated stop(). Callers use this to decide whether
+        # to exit non-zero so systemd can restart the service. See
+        # HARDENING.md item 3.
+        self._unexpected_stop = False
         self._data_dir = Path(data_dir) if data_dir is not None else Path("./data")
         self._data_dir.mkdir(parents=True, exist_ok=True)
         self._spots_file = self._data_dir / "wspr_spots.jsonl"
@@ -104,6 +110,7 @@ class WsprCapture:
             return
         LOG.info("Starting WSPR capture with bands: %s", self.bands_hz)
         self._running = True
+        self._unexpected_stop = False
         self._stop_event.clear()
         self._thread = threading.Thread(
             target=self._capture_loop, name="wspr_capture", daemon=True
@@ -126,6 +133,16 @@ class WsprCapture:
     def is_running(self) -> bool:
         return self._running
 
+    @property
+    def unexpected_stop(self) -> bool:
+        """Whether the capture loop exited on its own due to an error.
+
+        False after a caller-initiated stop() (or before the loop has run
+        at all); True if _capture_loop() gave up because of a missing
+        library/device or an unrecoverable SDR failure.
+        """
+        return self._unexpected_stop
+
     def _capture_loop(self) -> None:
         """Background capture loop: cycle through bands, capture, decode, publish."""
         from .decoder import WsprDecoder
@@ -142,6 +159,7 @@ class WsprCapture:
             except ImportError as exc:
                 LOG.error("RTL-SDR library not available: %s", exc)
                 self._running = False
+                self._unexpected_stop = True
                 return
 
         sdr = None
@@ -155,6 +173,7 @@ class WsprCapture:
             if device_count == 0:
                 LOG.error("No RTL-SDR devices found")
                 self._running = False
+                self._unexpected_stop = True
                 return
 
             sdr = RtlSdr()  # type: ignore[operator]
@@ -414,6 +433,7 @@ class WsprCapture:
 
         except Exception as exc:
             LOG.error("WSPR capture loop failed: %s", exc)
+            self._unexpected_stop = True
         finally:
             if sdr:
                 try:

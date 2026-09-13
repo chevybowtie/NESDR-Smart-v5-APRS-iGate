@@ -33,14 +33,16 @@ exhausted.
    `BrokenPipeError` occurs during writes, and even then there is no
    respawn path.
 
-3. **WSPR capture can exit cleanly after a hardware/init failure, so
-   `Restart=on-failure` does not fire.**
-   In [`src/neo_wspr/wspr/capture.py`](src/neo_wspr/wspr/capture.py), broad
-   exceptions in `_capture_loop()` set `self._running = False` and return.
-   The outer loop in [`src/neo_wspr/commands/listen.py`](src/neo_wspr/commands/listen.py)
-   then exits normally, and `run_listen()` returns 0. That means a device
-   not found, driver/init failure, or similar hardware problem can look like
-   a normal shutdown to systemd.
+3. **RESOLVED — WSPR capture could exit cleanly after a hardware/init
+   failure, so `Restart=on-failure` never fired.**
+   [`src/neo_wspr/wspr/capture.py`](src/neo_wspr/wspr/capture.py) now tracks
+   a `WsprCapture.unexpected_stop` flag, set whenever `_capture_loop()`
+   gives up due to a missing library, no device found, or an unrecoverable
+   SDR failure (as opposed to a caller-initiated `stop()`).
+   [`src/neo_wspr/commands/listen.py`](src/neo_wspr/commands/listen.py)'s
+   `run_listen()` checks that flag after the capture loop ends and returns 1
+   instead of 0, so a device/init failure now looks like a real failure to
+   systemd's `Restart=on-failure` instead of a clean shutdown.
 
 4. **RESOLVED — Mid-run SDR glitches in WSPR can spin forever without
    reinitializing the device.**
@@ -121,10 +123,12 @@ exhausted.
 
 ## Recommended priority order
 
-1. Make the APRS/WSPR capture loops detect dead subprocesses or failed
-   devices and either restart the subsystem or exit non-zero so systemd can
-   remediate the service (#1-3). ~~Reinitialize the RTL-SDR handle after a
-   mid-run glitch instead of reusing a wedged one (#4).~~ Done — see #4.
+1. Make the APRS capture loop detect dead subprocesses (`rtl_fm`, Direwolf)
+   and either restart the subsystem or exit non-zero so systemd can
+   remediate the service (#1-2). ~~Make WSPR capture exit non-zero after an
+   unrecoverable device/library failure instead of returning 0 (#3).~~ Done
+   — see #3. ~~Reinitialize the RTL-SDR handle after a mid-run glitch
+   instead of reusing a wedged one (#4).~~ Done — see #4.
 2. ~~Add rotation or size limits to `adsb_aircraft.jsonl` and
    `wspr_spots.jsonl` (#5-6).~~ Done — see #5-7.
 3. ~~Publish complete systemd units for all three modes, including backoff and

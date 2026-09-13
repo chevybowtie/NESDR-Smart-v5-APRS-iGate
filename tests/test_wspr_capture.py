@@ -216,6 +216,10 @@ def test_capture_loop_tunes_reads_and_decodes_one_band(
     assert sdr.read_calls >= 1
     assert sdr.closed is True
     assert cap.is_running() is False
+    # Ended because the fake decoder requested a stop, not because of a
+    # device/library failure -- the caller should not treat this as a
+    # crash. See HARDENING.md item 3.
+    assert cap.unexpected_stop is False
 
     spots_file = tmp_path / "data" / "wspr_spots.jsonl"
     persisted = json.loads(spots_file.read_text(encoding="utf-8").strip())
@@ -238,6 +242,28 @@ def test_capture_loop_no_devices_found(monkeypatch, tmp_path: Path):
     cap._capture_loop()
 
     assert cap.is_running() is False
+    # No devices found is an unrecoverable init failure, not a requested
+    # stop -- the caller should exit non-zero. See HARDENING.md item 3.
+    assert cap.unexpected_stop is True
+
+
+def test_capture_loop_library_unavailable_is_unexpected_stop(
+    monkeypatch, tmp_path: Path
+) -> None:
+    # Simulate an environment where pyrtlsdr's expected classes are missing
+    # (e.g. an incompatible/broken install) without touching sys.modules,
+    # so prepare_rtlsdr()'s own `import rtlsdr` still succeeds.
+    monkeypatch.setitem(sys.modules, "rtlsdr", rtlsdr_module)
+    monkeypatch.delattr(rtlsdr_module, "RtlSdrAio", raising=False)
+    monkeypatch.delattr(rtlsdr_module, "RtlSdr", raising=False)
+
+    cap = WsprCapture(bands_hz=[14080000], data_dir=tmp_path / "data")
+    cap._running = True
+
+    cap._capture_loop()
+
+    assert cap.is_running() is False
+    assert cap.unexpected_stop is True
 
 
 class _FlakyThenOkRtlSdr:
@@ -325,6 +351,9 @@ def test_capture_loop_reopens_sdr_after_band_failure(
     assert second.center_freq == 14080000
     assert second.read_calls >= 1
     assert second.closed is True
+    # Recovered from the transient glitch and stopped on request, not a
+    # give-up -- should not be treated as a failure by the caller.
+    assert cap.unexpected_stop is False
 
     spots_file = tmp_path / "data" / "wspr_spots.jsonl"
     persisted = json.loads(spots_file.read_text(encoding="utf-8").strip())
@@ -385,6 +414,10 @@ def test_capture_loop_gives_up_after_repeated_sdr_failures(
     assert len(_AlwaysFailRtlSdr.created) == expected_instances
     assert all(sdr.closed for sdr in _AlwaysFailRtlSdr.created)
     assert cap.is_running() is False
+    # A permanently wedged device is an unrecoverable failure; the caller
+    # (run_listen) should exit non-zero so systemd can restart. See
+    # HARDENING.md item 3.
+    assert cap.unexpected_stop is True
 
 
 def test_start_is_idempotent_and_stop_without_start_is_safe(tmp_path: Path):

@@ -164,4 +164,11 @@ def run_listen(args: Namespace) -> int:
         if kb_thread and kb_thread.is_alive():
             kb_thread.join(timeout=1)
 
+    if capture.unexpected_stop:
+        LOG.error(
+            "WSPR capture stopped unexpectedly (device/library failure); "
+            "exiting non-zero so a process supervisor can restart the service"
+        )
+        return 1
+
     return 0

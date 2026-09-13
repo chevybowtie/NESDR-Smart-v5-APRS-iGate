@@ -136,6 +136,8 @@ def test_cli_publisher_wiring(monkeypatch):
         def is_running(self):
             return False  # Return False so the loop exits immediately
 
+        unexpected_stop = False
+
     import neo_wspr.wspr.capture as wspr_capture
 
     monkeypatch.setattr(wspr_capture, "WsprCapture", StubCapture)
