@@ -301,6 +301,9 @@ def test_run_listen_kiss_unreachable(monkeypatch, tmp_path, caplog) -> None:
         def wait(self, *_args, **_kwargs) -> int:
             return 0
 
+        def poll(self) -> int | None:
+            return None
+
     class DummyKISSClient:
         def __init__(self, *_args, **_kwargs):
             self.closed = False
@@ -381,6 +384,9 @@ def test_run_listen_receive_only_once(monkeypatch, tmp_path, caplog) -> None:
 
         def kill(self) -> None:
             self.terminated = True
+
+        def poll(self) -> int | None:
+            return None
 
     from neo_aprs.aprs.kiss_client import KISSFrame, KISSCommand
 
@@ -482,6 +488,9 @@ def test_apply_software_tocall_before_send(monkeypatch, tmp_path, caplog) -> Non
 
         def kill(self) -> None:
             self.terminated = True
+
+        def poll(self) -> int | None:
+            return None
 
     from neo_aprs.aprs.kiss_client import KISSFrame, KISSCommand
 
@@ -627,6 +636,9 @@ def test_run_listen_aprs_connect_failure(monkeypatch, tmp_path, caplog) -> None:
         def kill(self) -> None:
             return None
 
+        def poll(self) -> int | None:
+            return None
+
     class DummyKISSClient:
         def __init__(self, *_: object, **__: object) -> None:
             self.closed = False
@@ -706,6 +718,9 @@ def test_run_listen_timeout_triggers_polling(monkeypatch, tmp_path, caplog) -> N
             return 0
 
         def kill(self) -> None:
+            return None
+
+        def poll(self) -> int | None:
             return None
 
     class DummyKISSClient:
@@ -792,6 +807,9 @@ def test_run_listen_kiss_client_error(monkeypatch, tmp_path, caplog) -> None:
         def kill(self) -> None:
             return None
 
+        def poll(self) -> int | None:
+            return None
+
     class DummyKISSClient:
         def __init__(self, *_: object, **__: object) -> None:
             pass
@@ -826,7 +844,8 @@ def test_run_listen_kiss_client_error(monkeypatch, tmp_path, caplog) -> None:
     exit_code = listen.run_listen(Namespace(config=None, no_aprsis=True))
 
     assert exit_code == 1
-    assert "KISS client error" in caplog.text
+    assert "KISS connection error" in caplog.text
+    assert "giving up" in caplog.text
     assert "Audio pump thread still running after timeout" in caplog.text
 
 
@@ -875,6 +894,9 @@ def test_run_listen_skips_bad_frame(monkeypatch, tmp_path, caplog) -> None:
             return 0
 
         def kill(self) -> None:
+            return None
+
+        def poll(self) -> int | None:
             return None
 
     from neo_aprs.aprs.kiss_client import KISSCommand, KISSFrame

@@ -18,20 +18,26 @@ exhausted.
 
 ## Critical — silent failures that won't self-heal
 
-1. **APRS audio capture can die without being restarted.**
+1. **RESOLVED — APRS audio capture can die without being restarted.**
    In [`src/neo_aprs/commands/listen.py`](src/neo_aprs/commands/listen.py),
    `_pump_audio()` reads from the `RtlFmAudioCapture` stream in a background
    thread. When `capture.read()` hits EOF or an unexpected error, the thread
-   stops and the error is only queued for later reporting. The main loop
-   continues polling KISS frames, but there is no restart of `rtl_fm` and no
-   non-zero exit that would tell systemd to restart the service.
+   used to stop with the error only queued for later reporting, while the
+   main loop kept polling KISS frames with no restart of `rtl_fm` and no
+   non-zero exit. The main loop now calls `_pipeline_unhealthy()` each
+   iteration and, on a dead audio thread or Direwolf process, restarts the
+   whole rtl_fm/Direwolf/KISS pipeline via `_recover_pipeline()`, bounded by
+   `_MAX_CONSECUTIVE_PIPELINE_FAILURES` before exiting non-zero so systemd
+   can remediate.
 
-2. **Direwolf death is not actively detected or repaired.**
-   The APRS listener only checks `direwolf_proc.stdin is None` before writing
-   audio, and it never actively polls `direwolf_proc.poll()` to detect a dead
-   child. A dead Direwolf is therefore only noticed indirectly when a
-   `BrokenPipeError` occurs during writes, and even then there is no
-   respawn path.
+2. **RESOLVED — Direwolf death is not actively detected or repaired.**
+   The APRS listener used to only check `direwolf_proc.stdin is None` before
+   writing audio, never actively polling `direwolf_proc.poll()` to detect a
+   dead child, so a dead Direwolf was only noticed indirectly via a
+   `BrokenPipeError` with no respawn path. `_pipeline_unhealthy()` now polls
+   `direwolf_proc.poll()` directly, and `_restart_audio_pipeline()` respawns
+   Direwolf (and rtl_fm) and reconnects the KISS client, falling back to a
+   non-zero exit once `_recover_pipeline()`'s failure budget is exhausted.
 
 3. **RESOLVED — WSPR capture could exit cleanly after a hardware/init
    failure, so `Restart=on-failure` never fired.**
@@ -123,12 +129,13 @@ exhausted.
 
 ## Recommended priority order
 
-1. Make the APRS capture loop detect dead subprocesses (`rtl_fm`, Direwolf)
+1. ~~Make the APRS capture loop detect dead subprocesses (`rtl_fm`, Direwolf)
    and either restart the subsystem or exit non-zero so systemd can
-   remediate the service (#1-2). ~~Make WSPR capture exit non-zero after an
-   unrecoverable device/library failure instead of returning 0 (#3).~~ Done
-   — see #3. ~~Reinitialize the RTL-SDR handle after a mid-run glitch
-   instead of reusing a wedged one (#4).~~ Done — see #4.
+   remediate the service (#1-2).~~ Done — see #1-2. ~~Make WSPR capture exit
+   non-zero after an unrecoverable device/library failure instead of
+   returning 0 (#3).~~ Done — see #3. ~~Reinitialize the RTL-SDR handle
+   after a mid-run glitch instead of reusing a wedged one (#4).~~ Done — see
+   #4.
 2. ~~Add rotation or size limits to `adsb_aircraft.jsonl` and
    `wspr_spots.jsonl` (#5-6).~~ Done — see #5-7.
 3. ~~Publish complete systemd units for all three modes, including backoff and

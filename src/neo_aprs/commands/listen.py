@@ -37,6 +37,12 @@ AUDIO_SAMPLE_RATE = 22_050
 _AUDIO_CHUNK_BYTES = 4096
 _SOFTWARE_NAME = "neo-rx"
 
+# After this many consecutive rtl_fm/Direwolf pipeline failures, give up and
+# exit non-zero instead of restarting forever, so systemd can remediate
+# (e.g. a reboot or udev re-enumeration). See HARDENING.md items 1-2.
+_MAX_CONSECUTIVE_PIPELINE_FAILURES = 5
+_PIPELINE_RESTART_BACKOFF_S = 2.0
+
 # Record process start time for program uptime reporting
 _PROCESS_START_MONO = time.monotonic()
 
@@ -128,11 +134,30 @@ def run_listen(args: Namespace) -> int:
         ppm=station_config.ppm_correction or 0,
         device_index=0,
     )
+    direwolf_cmd = [
+        "direwolf",
+        "-c",
+        str(direwolf_conf),
+        "-r",
+        str(rtl_config.sample_rate),
+        "-t",
+        "0",
+        "-",
+    ]
+
+    def _spawn_direwolf() -> subprocess.Popen[bytes]:
+        return subprocess.Popen(
+            direwolf_cmd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
 
     capture = RtlFmAudioCapture(rtl_config)
     direwolf_proc: subprocess.Popen[bytes] | None = None
     audio_thread: threading.Thread | None = None
     audio_errors: "Queue[Exception]" = Queue()
+    pipeline_failures = 0
 
     aprs_client: Optional[APRSISClient] = None
     aprs_enabled = not getattr(args, "no_aprsis", False)
@@ -195,6 +220,105 @@ def run_listen(args: Namespace) -> int:
         if keyboard_thread and keyboard_thread.is_alive():
             keyboard_thread.join(timeout=1)
 
+    def _pipeline_unhealthy() -> bool:
+        """True if the rtl_fm audio pump or Direwolf has died unnoticed."""
+        if audio_thread is None or not audio_thread.is_alive():
+            return True
+        if direwolf_proc is None or direwolf_proc.poll() is not None:
+            return True
+        return False
+
+    def _restart_audio_pipeline() -> bool:
+        """Tear down and relaunch rtl_fm, Direwolf, and the KISS connection.
+
+        Returns True if the pipeline came back up and KISS reconnected,
+        False if any step failed (caller decides whether to retry or give
+        up). See HARDENING.md items 1-2: previously a dead rtl_fm or
+        Direwolf process was only logged, never recovered.
+        """
+        nonlocal capture, direwolf_proc, audio_thread
+
+        if audio_thread is not None and audio_thread.is_alive():
+            audio_thread.join(timeout=1)
+
+        try:
+            capture.stop()
+        except Exception as exc:
+            logger.debug("Error stopping rtl_fm capture during restart: %s", exc)
+
+        if direwolf_proc is not None:
+            if direwolf_proc.stdin:
+                try:
+                    direwolf_proc.stdin.close()
+                except OSError:
+                    pass
+            if direwolf_proc.poll() is None:
+                direwolf_proc.terminate()
+                try:
+                    direwolf_proc.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    direwolf_proc.kill()
+        direwolf_proc = None
+        audio_thread = None
+
+        new_capture = RtlFmAudioCapture(rtl_config)
+        try:
+            new_capture.start()
+        except AudioCaptureError as exc:
+            logger.error("Failed to restart rtl_fm capture: %s", exc)
+            return False
+        capture = new_capture
+
+        try:
+            direwolf_proc = _spawn_direwolf()
+        except OSError as exc:
+            logger.error("Failed to restart Direwolf: %s", exc)
+            capture.stop()
+            return False
+        logger.info("Direwolf restarted (PID %s)", direwolf_proc.pid)
+
+        audio_thread = threading.Thread(
+            target=_pump_audio, name="rtl_fm_audio", daemon=True
+        )
+        audio_thread.start()
+
+        if not _wait_for_kiss(client, attempts=10, delay=0.5):
+            logger.error("Unable to reconnect to Direwolf KISS after restart")
+            return False
+
+        logger.info("APRS audio pipeline restarted successfully")
+        return True
+
+    def _recover_pipeline(reason: str) -> bool:
+        """Attempt bounded recovery of the audio pipeline.
+
+        Returns True if the caller should keep looping (recovery succeeded
+        or is still worth retrying), False if the failure budget is
+        exhausted and run_listen() should exit non-zero.
+        """
+        nonlocal pipeline_failures
+        pipeline_failures += 1
+        if pipeline_failures > _MAX_CONSECUTIVE_PIPELINE_FAILURES:
+            logger.error(
+                "APRS audio pipeline failed %d times in a row (%s); giving up",
+                pipeline_failures,
+                reason,
+            )
+            return False
+
+        logger.warning(
+            "APRS audio pipeline unhealthy (%s); restarting rtl_fm/Direwolf "
+            "(attempt %d/%d)",
+            reason,
+            pipeline_failures,
+            _MAX_CONSECUTIVE_PIPELINE_FAILURES,
+        )
+        client.close()
+        if not _restart_audio_pipeline():
+            logger.error("Pipeline restart attempt failed; will retry")
+            time.sleep(_PIPELINE_RESTART_BACKOFF_S)
+        return True
+
     previous_signals = {
         signal.SIGINT: signal.getsignal(signal.SIGINT),
         signal.SIGTERM: signal.getsignal(signal.SIGTERM),
@@ -220,22 +344,7 @@ def run_listen(args: Namespace) -> int:
         return 1
 
     try:
-        direwolf_cmd = [
-            "direwolf",
-            "-c",
-            str(direwolf_conf),
-            "-r",
-            str(rtl_config.sample_rate),
-            "-t",
-            "0",
-            "-",
-        ]
-        direwolf_proc = subprocess.Popen(
-            direwolf_cmd,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        direwolf_proc = _spawn_direwolf()
         logger.info("Direwolf launched (PID %s)", direwolf_proc.pid)
     except OSError as exc:
         capture.stop()
@@ -315,6 +424,12 @@ def run_listen(args: Namespace) -> int:
             _attempt_aprs_connect()
             if stop_event.is_set():
                 break
+
+            if _pipeline_unhealthy():
+                if not _recover_pipeline("rtl_fm/Direwolf process died"):
+                    return 1
+                continue
+
             try:
                 frame = client.read_frame(timeout=1.0)
             except TimeoutError:
@@ -322,8 +437,11 @@ def run_listen(args: Namespace) -> int:
                 _handle_keyboard_commands(command_queue, summary_log_path, stop_event)
                 continue
             except KISSClientError as exc:
-                logger.error("KISS client error: %s", exc)
-                return 1
+                if not _recover_pipeline(f"KISS connection error: {exc}"):
+                    return 1
+                continue
+
+            pipeline_failures = 0
 
             try:
                 tnc2_packet = kiss_payload_to_tnc2(frame.payload)

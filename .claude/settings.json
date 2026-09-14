@@ -1,0 +1,7 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python -m pytest tests/test_listen_summary.py tests/test_listen_unit.py tests/test_listen_command_extended.py tests/test_aprs_qconstruct.py -q)"
+    ]
+  }
+}
