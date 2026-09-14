@@ -9,7 +9,7 @@ import logging
 from argparse import Namespace
 
 from neo_core import config as config_module
-from neo_core.diagnostics_helpers import check_disk_space
+from neo_core.diagnostics_helpers import check_disk_space, check_queue_depth
 
 LOG = logging.getLogger(__name__)
 
@@ -50,6 +50,16 @@ def run_diagnostics(args: Namespace) -> int:
     else:
         LOG.warning("Disk space: %s", disk.message)
 
+    # HARDENING.md #10: also surface a backed-up upload queue, since an
+    # unreachable wsprnet.org during an outage otherwise only shows up as
+    # unbounded growth of wspr_upload_queue.jsonl.
+    queue_path = data_dir / "wspr_upload_queue.jsonl"
+    queue = check_queue_depth(queue_path, label="WSPR upload queue")
+    if queue.status == "ok":
+        LOG.info("Upload queue: %s", queue.message)
+    else:
+        LOG.warning("Upload queue: %s", queue.message)
+
     # Emit JSON if requested
     if getattr(args, "json", False):
         import json
@@ -62,9 +72,15 @@ def run_diagnostics(args: Namespace) -> int:
                 "message": disk.message,
                 "details": disk.details,
             },
+            "upload_queue": {
+                "status": queue.status,
+                "message": queue.message,
+                "details": queue.details,
+            },
         }
         print(json.dumps(result, indent=2))
     else:
         print(f"Disk space: {disk.message}")
+        print(f"Upload queue: {queue.message}")
 
-    return 1 if disk.status == "error" else 0
+    return 1 if disk.status == "error" or queue.status == "error" else 0

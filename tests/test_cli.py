@@ -330,6 +330,9 @@ def test_listen_command_once(tmp_path, monkeypatch, capsys) -> None:
         def kill(self) -> None:
             self.killed = True
 
+        def poll(self) -> int | None:
+            return None
+
     from neo_aprs.aprs.kiss_client import KISSFrame
 
     class DummyKISSClient:
@@ -454,6 +457,9 @@ def test_listen_reconnect_and_stats(tmp_path, monkeypatch, capsys) -> None:
 
         def kill(self) -> None:
             self.killed = True
+
+        def poll(self) -> int | None:
+            return None
 
     from neo_aprs.aprs.kiss_client import KISSFrame
 

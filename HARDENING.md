@@ -90,8 +90,8 @@ exhausted.
    "Running as a systemd service" section with a separate sample unit per
    listener mode (APRS, WSPR, ADS-B), each including `RestartSec`,
    `StartLimitBurst`, and `StartLimitIntervalSec`, plus a note that
-   `Restart=on-failure` doesn't catch the failure modes in items 1 and 3
-   until those are fixed.
+   `Restart=on-failure` now correctly catches the failure modes described in
+   items 1-4, all of which are fixed.
 
 9. **RESOLVED — Legacy duplicate package (`src/neo_rx/`) was a
    compatibility-risk drift point.**
@@ -107,15 +107,23 @@ exhausted.
    (console scripts + pinned deps on the five sub-packages, no code of its
    own).
 
-10. **RESOLVED — No disk-space health check was surfaced in diagnostics.**
+10. **RESOLVED — No disk-space or queue-depth health check was surfaced in
+    diagnostics.**
     All three diagnostics commands (APRS, WSPR, ADS-B) now report free disk
     space on the relevant data directory via a shared
     `check_disk_space()` helper in
     [`src/neo_core/diagnostics_helpers.py`](src/neo_core/diagnostics_helpers.py).
     Warning/error thresholds default to 10%/3% free and are overridable via
-    `NEO_RX_DISK_WARN_PERCENT_FREE` / `NEO_RX_DISK_ERROR_PERCENT_FREE`. (The
-    queue-depth half of this item — e.g. the WSPR upload queue backing up
-    during an outage — is not yet covered; left as a follow-up.)
+    `NEO_RX_DISK_WARN_PERCENT_FREE` / `NEO_RX_DISK_ERROR_PERCENT_FREE`. The
+    queue-depth half of this item is now also covered: WSPR diagnostics
+    (`run_diagnostics()` in
+    [`src/neo_wspr/commands/diagnostics.py`](src/neo_wspr/commands/diagnostics.py))
+    counts backed-up entries in `wspr_upload_queue.jsonl` via the sibling
+    `check_queue_depth()` helper, so an unreachable wsprnet.org during an
+    outage is surfaced (and fails diagnostics past the error threshold)
+    instead of only showing up as unbounded queue-file growth. Thresholds
+    default to 100/500 queued items and are overridable via
+    `NEO_RX_WSPR_QUEUE_WARN_COUNT` / `NEO_RX_WSPR_QUEUE_ERROR_COUNT`.
 
 ## Minor
 
@@ -145,7 +153,9 @@ exhausted.
 
 ## Bottom line
 
-The strongest current findings are not that neo-rx crashes; they are that it
-can become silently degraded in APRS/WSPR, and that the JSONL/log artifacts
-can grow without bound over long runs. Those are the issues most likely to
-matter in a real months-long unattended deployment.
+All 11 findings above are now resolved: silent degradation in APRS/WSPR is
+detected and either self-heals or exits non-zero for `Restart=on-failure`,
+JSONL/log artifacts rotate instead of growing without bound, and free disk
+space plus WSPR upload-queue depth are surfaced as diagnostics health
+signals. This document is kept as a record of the audit and the fixes
+applied, not as an open punch list.

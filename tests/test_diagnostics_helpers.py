@@ -129,3 +129,66 @@ class _DiskUsage:
         self.total = total
         self.used = used
         self.free = free
+
+
+def _write_queue(path: Path, count: int) -> None:
+    path.write_text("\n".join(f'{{"n": {i}}}' for i in range(count)) + "\n" if count else "")
+
+
+def test_check_queue_depth_missing_file_is_ok(tmp_path: Path) -> None:
+    result = helpers.check_queue_depth(tmp_path / "does_not_exist.jsonl")
+
+    assert result.status == "ok"
+    assert result.details["count"] == 0
+
+
+def test_check_queue_depth_ok_below_thresholds(tmp_path: Path) -> None:
+    queue_path = tmp_path / "queue.jsonl"
+    _write_queue(queue_path, 5)
+
+    result = helpers.check_queue_depth(queue_path, warn_count=100, error_count=500)
+
+    assert result.status == "ok"
+    assert result.details["count"] == 5
+
+
+def test_check_queue_depth_warning_at_threshold(tmp_path: Path) -> None:
+    queue_path = tmp_path / "queue.jsonl"
+    _write_queue(queue_path, 100)
+
+    result = helpers.check_queue_depth(queue_path, warn_count=100, error_count=500)
+
+    assert result.status == "warning"
+    assert result.details["count"] == 100
+
+
+def test_check_queue_depth_error_at_threshold(tmp_path: Path) -> None:
+    queue_path = tmp_path / "queue.jsonl"
+    _write_queue(queue_path, 500)
+
+    result = helpers.check_queue_depth(queue_path, warn_count=100, error_count=500)
+
+    assert result.status == "error"
+    assert result.details["count"] == 500
+
+
+def test_check_queue_depth_thresholds_configurable_via_env_var(
+    monkeypatch, tmp_path: Path
+) -> None:
+    queue_path = tmp_path / "queue.jsonl"
+    _write_queue(queue_path, 10)
+
+    monkeypatch.setenv(helpers.QUEUE_WARN_COUNT_ENV_VAR, "5")
+
+    result = helpers.check_queue_depth(queue_path)
+
+    assert result.status == "warning"
+
+
+def test_check_queue_depth_ignores_blank_lines(tmp_path: Path) -> None:
+    queue_path = tmp_path / "queue.jsonl"
+    queue_path.write_text('{"n": 1}\n\n{"n": 2}\n\n')
+
+    result = helpers.check_queue_depth(queue_path, warn_count=100, error_count=500)
+
+    assert result.details["count"] == 2
