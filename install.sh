@@ -258,16 +258,22 @@ else
   tar -xzf "$archive_file" -C "$tmpdir/extracted"
 fi
 
-# Find the extracted project directory (first directory in extracted)
+# Find the extracted project directory by its Python project metadata rather
+# than directory ordering (the archive also contains directories such as
+# tests/ and src/).
 if [ "$DRY_RUN" -eq 1 ]; then
-  SRC_DIR="$tmpdir/extracted/<extracted-dir>"
+  SRC_DIR="$tmpdir/extracted/<project-dir>"
 else
-  first_entry=$(find "$tmpdir/extracted" -maxdepth 1 -mindepth 1 -type d | head -n1)
-  if [ -z "$first_entry" ]; then
-    err "Failed to find extracted directory."
+  if [ -f "$tmpdir/extracted/pyproject.toml" ] || [ -f "$tmpdir/extracted/setup.py" ]; then
+    SRC_DIR="$tmpdir/extracted"
+  else
+    SRC_DIR=$(find "$tmpdir/extracted" -mindepth 1 -type f \
+      \( -name pyproject.toml -o -name setup.py \) -printf '%h\n' | head -n1)
+  fi
+  if [ -z "$SRC_DIR" ]; then
+    err "Failed to find a Python project in the extracted archive."
     exit 1
   fi
-  SRC_DIR="$first_entry"
 fi
 
 info "Source directory: $SRC_DIR"
