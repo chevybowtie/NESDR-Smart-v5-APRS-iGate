@@ -6,7 +6,9 @@ import io
 import logging
 from argparse import Namespace
 from queue import Queue
+from types import SimpleNamespace
 from typing import Any, cast
+import wave
 
 import pytest
 
@@ -32,6 +34,49 @@ def _patch_signal(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(listen.signal, "getsignal", fake_getsignal)
     monkeypatch.setattr(listen.signal, "signal", fake_signal)
+
+
+def test_direwolf_output_reader_logs_process_output(caplog) -> None:
+    caplog.set_level(logging.INFO, logger="neo_aprs.commands.listen")
+    process = cast(
+        Any, SimpleNamespace(stdout=io.BytesIO(b"audio level = 52\n"))
+    )
+
+    thread = listen._start_direwolf_output_reader(process)
+    assert thread is not None
+    thread.join(timeout=1)
+
+    assert "Direwolf: audio level = 52" in caplog.text
+
+
+def test_pcm_square_sum_handles_signed_16_bit_samples() -> None:
+    assert listen._pcm_square_sum(b"\x00\x00\x00\x40\x00\xc0") == (
+        2 * (16_384**2),
+        3,
+    )
+    assert listen._pcm_square_sum(b"\x01") == (0, 0)
+
+
+def test_open_audio_recording_writes_pcm_wav(tmp_path, monkeypatch) -> None:
+    path = tmp_path / "aprs-audio.wav"
+    monkeypatch.setenv("NEO_RX_APRS_AUDIO_RECORD", str(path))
+
+    recording = listen._open_audio_recording()
+    assert recording is not None
+    recording.writeframesraw(b"\x01\x00\x02\x00")
+    recording.close()
+
+    with wave.open(str(path), "rb") as wav:
+        assert wav.getnchannels() == 1
+        assert wav.getsampwidth() == 2
+        assert wav.getframerate() == listen.AUDIO_SAMPLE_RATE
+        assert wav.readframes(2) == b"\x01\x00\x02\x00"
+
+
+def test_open_audio_recording_is_disabled_by_default(monkeypatch) -> None:
+    monkeypatch.delenv("NEO_RX_APRS_AUDIO_RECORD", raising=False)
+
+    assert listen._open_audio_recording() is None
 
 
 def test_resolve_direwolf_config_prefers_local(tmp_path) -> None:

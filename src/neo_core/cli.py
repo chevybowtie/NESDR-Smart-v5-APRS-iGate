@@ -81,6 +81,11 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         help="Override the SDR center frequency for this run, in Hz",
     )
+    aprs_listen.add_argument(
+        "--verbose",
+        action="store_true",
+        help="Show Direwolf and audio-level diagnostics",
+    )
 
     aprs_diag = aprs_sub.add_parser("diagnostics", help="Run APRS diagnostics")
     _add_common_flags(aprs_diag)

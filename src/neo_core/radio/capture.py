@@ -62,12 +62,6 @@ class RtlFmAudioCapture:
             "fm",
             "-s",
             str(int(self._config.sample_rate)),
-            "-E",
-            "deemp",
-            "-A",
-            "fast",
-            "-F",
-            "9",
         ]
 
         if self._config.gain is not None:

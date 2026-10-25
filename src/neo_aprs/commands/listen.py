@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import logging
+import math
+import os
 import signal
+import struct
 import subprocess
 import threading
 import time
+import wave
 from dataclasses import dataclass
 import sys  # noqa: F401 - accessed by tests via neo_aprs.commands.listen.sys
 from datetime import datetime, timedelta, timezone
@@ -78,6 +82,50 @@ def _format_duration(delta: timedelta) -> str:
     return f"{seconds}s"
 
 
+def _pcm_square_sum(chunk: bytes) -> tuple[int, int]:
+    usable_bytes = len(chunk) - len(chunk) % 2
+    square_sum = 0
+    sample_count = 0
+    for (sample,) in struct.iter_unpack("<h", chunk[:usable_bytes]):
+        square_sum += sample * sample
+        sample_count += 1
+    return square_sum, sample_count
+
+
+def _open_audio_recording() -> wave.Wave_write | None:
+    path = os.environ.get("NEO_RX_APRS_AUDIO_RECORD")
+    if not path:
+        return None
+    recording = wave.open(path, "wb")
+    recording.setnchannels(1)
+    recording.setsampwidth(2)
+    recording.setframerate(AUDIO_SAMPLE_RATE)
+    return recording
+
+
+def _start_direwolf_output_reader(
+    process: subprocess.Popen[bytes],
+) -> threading.Thread | None:
+    """Forward Direwolf diagnostics to the APRS listener log."""
+    output = getattr(process, "stdout", None)
+    if output is None:
+        return None
+
+    def _read_output() -> None:
+        for line in output:
+            message = line.decode("utf-8", errors="replace").rstrip()
+            if message:
+                logger.info("Direwolf: %s", message)
+
+    thread = _REAL_THREAD(
+        target=_read_output,
+        name="neo-rx-direwolf-output",
+        daemon=True,
+    )
+    thread.start()
+    return thread
+
+
 # _SOFTWARE_VERSION is provided by the package-level __version__ value.
 
 
@@ -144,17 +192,20 @@ def run_listen(args: Namespace) -> int:
         "0",
         "-",
     ]
+    verbose = getattr(args, "verbose", False)
 
     def _spawn_direwolf() -> subprocess.Popen[bytes]:
         return subprocess.Popen(
             direwolf_cmd,
             stdin=subprocess.PIPE,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stdout=subprocess.PIPE if verbose else subprocess.DEVNULL,
+            stderr=subprocess.STDOUT if verbose else subprocess.DEVNULL,
         )
 
     capture = RtlFmAudioCapture(rtl_config)
+    audio_recording: wave.Wave_write | None = None
     direwolf_proc: subprocess.Popen[bytes] | None = None
+    direwolf_output_thread: threading.Thread | None = None
     audio_thread: threading.Thread | None = None
     audio_errors: "Queue[Exception]" = Queue()
     pipeline_failures = 0
@@ -177,6 +228,10 @@ def run_listen(args: Namespace) -> int:
     summary_log_path = config_module.get_logs_dir("aprs") / "neo-rx.log"
 
     def _pump_audio() -> None:
+        interval_started = time.monotonic()
+        interval_bytes = 0
+        interval_square_sum = 0
+        interval_samples = 0
         try:
             while not stop_event.is_set():
                 chunk = capture.read(_AUDIO_CHUNK_BYTES)
@@ -187,11 +242,35 @@ def run_listen(args: Namespace) -> int:
                 try:
                     direwolf_proc.stdin.write(chunk)
                     direwolf_proc.stdin.flush()
-                except (
-                    BrokenPipeError
-                ) as exc:  # pragma: no cover - depends on direwolf exit timing
+                except BrokenPipeError as exc:  # pragma: no cover
                     audio_errors.put(exc)
                     break
+
+                if verbose:
+                    square_sum, sample_count = _pcm_square_sum(chunk)
+                    interval_bytes += len(chunk)
+                    interval_square_sum += square_sum
+                    interval_samples += sample_count
+                    now = time.monotonic()
+                    if now - interval_started >= 5.0:
+                        rms = (
+                            math.sqrt(interval_square_sum / interval_samples) / 32768
+                            if interval_samples
+                            else 0.0
+                        )
+                        logger.info(
+                            "rtl_fm audio to Direwolf: %d bytes/%.1fs, RMS %.4f",
+                            interval_bytes,
+                            now - interval_started,
+                            rms,
+                        )
+                        interval_started = now
+                        interval_bytes = 0
+                        interval_square_sum = 0
+                        interval_samples = 0
+
+                if audio_recording is not None:
+                    audio_recording.writeframesraw(chunk)
         except Exception as exc:  # pragma: no cover - defensive
             audio_errors.put(exc)
 
@@ -217,6 +296,10 @@ def run_listen(args: Namespace) -> int:
                 direwolf_proc.wait(timeout=2)
             except subprocess.TimeoutExpired:  # pragma: no cover - defensive
                 direwolf_proc.kill()
+            if direwolf_output_thread is not None:
+                direwolf_output_thread.join(timeout=1)
+        if audio_recording is not None:
+            audio_recording.close()
         if keyboard_thread and keyboard_thread.is_alive():
             keyboard_thread.join(timeout=1)
 
@@ -236,7 +319,7 @@ def run_listen(args: Namespace) -> int:
         up). See HARDENING.md items 1-2: previously a dead rtl_fm or
         Direwolf process was only logged, never recovered.
         """
-        nonlocal capture, direwolf_proc, audio_thread
+        nonlocal capture, direwolf_proc, direwolf_output_thread, audio_thread
 
         if audio_thread is not None and audio_thread.is_alive():
             audio_thread.join(timeout=1)
@@ -258,7 +341,10 @@ def run_listen(args: Namespace) -> int:
                     direwolf_proc.wait(timeout=2)
                 except subprocess.TimeoutExpired:
                     direwolf_proc.kill()
+            if direwolf_output_thread is not None:
+                direwolf_output_thread.join(timeout=1)
         direwolf_proc = None
+        direwolf_output_thread = None
         audio_thread = None
 
         new_capture = RtlFmAudioCapture(rtl_config)
@@ -275,6 +361,8 @@ def run_listen(args: Namespace) -> int:
             logger.error("Failed to restart Direwolf: %s", exc)
             capture.stop()
             return False
+        if verbose:
+            direwolf_output_thread = _start_direwolf_output_reader(direwolf_proc)
         logger.info("Direwolf restarted (PID %s)", direwolf_proc.pid)
 
         audio_thread = threading.Thread(
@@ -338,16 +426,32 @@ def run_listen(args: Namespace) -> int:
     try:
         logger.info("Starting rtl_fm capture...")
         capture.start()
+        audio_recording = _open_audio_recording()
     except AudioCaptureError as exc:
         _restore_signals()
         logger.error("Audio capture failed: %s", exc)
         return 1
+    except OSError as exc:
+        capture.stop()
+        _restore_signals()
+        logger.error("Unable to create APRS audio recording: %s", exc)
+        return 1
+
+    if audio_recording is not None:
+        logger.info(
+            "Recording rtl_fm audio to %s",
+            os.environ["NEO_RX_APRS_AUDIO_RECORD"],
+        )
 
     try:
         direwolf_proc = _spawn_direwolf()
+        if verbose:
+            direwolf_output_thread = _start_direwolf_output_reader(direwolf_proc)
         logger.info("Direwolf launched (PID %s)", direwolf_proc.pid)
     except OSError as exc:
         capture.stop()
+        if audio_recording is not None:
+            audio_recording.close()
         _restore_signals()
         logger.error("Failed to start Direwolf: %s", exc)
         return 1

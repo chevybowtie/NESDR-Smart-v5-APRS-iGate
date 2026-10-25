@@ -55,6 +55,7 @@ def test_cli_aprs_listen_help(capsys) -> None:
     assert "--device-id" in captured.out
     assert "--once" in captured.out
     assert "--no-aprsis" in captured.out
+    assert "--verbose" in captured.out
 
 
 def test_cli_wspr_listen_help(capsys) -> None:

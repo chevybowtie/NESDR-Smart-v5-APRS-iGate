@@ -30,9 +30,18 @@ RECEIVER_OPTIONS="--device=67411606 --device-type rtlsdr --gain 35 --ppm 0"
 
 ## General Troubleshooting Tips
 - Verify the dongle is hearing RF by piping audio to PulseAudio speakers:
-	`rtl_fm -f 146520000 -M fm -s 22050 -g 35 -E deemp -A fast -F 9 | paplay --raw --rate=22050 --channels=1 --format=s16le --`
+	`rtl_fm -f 146520000 -M fm -s 22050 -g 35 | paplay --raw --rate=22050 --channels=1 --format=s16le --`
 	Replace `146520000` with the frequency carrying the APRS audio, and adjust
 	gain (`-g`) or center frequency slightly if the tones sound weak.
+- Start with the default `rtl_fm` demodulation options when testing a new RTL-SDR.
+  If live APRS decoding fails but the signal is present, compare one processing
+  option at a time, then record confirmed results with the dongle model, tuner,
+  and `rtl-sdr` version:
+  - `-E deemp` enables FM de-emphasis, which changes the demodulated audio response.
+  - `-A fast` selects a faster approximate FM demodulation math method.
+  - `-F 9` enables the low-leakage FIR filter when downsampling.
+  Do not assume an option improves compatibility; retain it only when it
+  produces repeatable decodes on that receiver.
 - Use `rtl_test -p` to measure your dongle's PPM error and update the config (`ppm_correction`) so rtl_fm and the CLI stay on frequency.
 - If the CLI isn't decoding your handheld, double-check that the handheld is
   transmitting on the frequency being monitored; small offsets are enough to
