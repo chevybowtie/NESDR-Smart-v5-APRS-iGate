@@ -102,27 +102,52 @@ def test_publisher_uses_the_current_paho_api(tmp_path: Path) -> None:
 
 
 class LoopbackBroker:
-    """Accept MQTT connections and answer each with a fixed return code."""
+    """A minimal broker that answers each connection with a fixed return code."""
 
-    def __init__(self, return_code: int) -> None:
+    def __init__(self, return_code: int = 0, port: int = 0) -> None:
         self._return_code = return_code
-        self._listener = socket.create_server(("127.0.0.1", 0))
+        self._listener = socket.create_server(("127.0.0.1", port))
         self.port = self._listener.getsockname()[1]
         self.peers: list[socket.socket] = []
-        threading.Thread(target=self._serve, daemon=True).start()
+        self.messages: list[bytes] = []
+        threading.Thread(target=self._accept, daemon=True).start()
 
-    def _serve(self) -> None:
+    def _accept(self) -> None:
         try:
             while True:
                 peer, _ = self._listener.accept()
                 self.peers.append(peer)
-                peer.recv(1024)  # CONNECT
-                peer.sendall(bytes([0x20, 0x02, 0x00, self._return_code]))
+                threading.Thread(target=self._serve, args=(peer,), daemon=True).start()
         except OSError:
+            pass
+
+    def _serve(self, peer: socket.socket) -> None:
+        try:
+            with peer.makefile("rb") as stream:
+                while header := stream.read(1):
+                    length = shift = 0
+                    while True:
+                        byte = stream.read(1)[0]
+                        length |= (byte & 0x7F) << shift
+                        shift += 7
+                        if byte < 0x80:
+                            break
+                    body = stream.read(length)
+                    kind = header[0] >> 4
+                    if kind == 1:  # CONNECT
+                        peer.sendall(bytes([0x20, 0x02, 0x00, self._return_code]))
+                    elif kind == 3:  # PUBLISH
+                        self.messages.append(body)
+        except (OSError, IndexError):
             pass
 
     def close(self) -> None:
         for peer in self.peers:
+            try:
+                # Closing alone would not end the stream while it is being read.
+                peer.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
             peer.close()
         self._listener.close()
 
@@ -163,6 +188,57 @@ def test_callbacks_work_with_the_real_paho_client(
         broker.close()
 
 
+def _unused_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def test_connect_opens_exactly_one_connection(tmp_path: Path, caplog) -> None:
+    caplog.set_level(logging.INFO, logger=mqtt_publisher.__name__)
+    broker = LoopbackBroker()
+    publisher = mqtt_publisher.MqttPublisher(port=broker.port, buffer_dir=tmp_path)
+    try:
+        assert publisher.connect() is True
+        # Long enough for the library's first reconnect delay to have passed.
+        time.sleep(1.5)
+
+        assert len(broker.peers) == 1
+        assert caplog.text.count("MQTT connected to") == 1
+        assert "failed" not in caplog.text
+    finally:
+        publisher.close()
+        broker.close()
+
+
+def test_messages_are_delivered_once_a_late_broker_appears(
+    tmp_path: Path, caplog
+) -> None:
+    port = _unused_port()
+    publisher = mqtt_publisher.MqttPublisher(
+        port=port, buffer_dir=tmp_path, connect_wait_s=0.2
+    )
+    broker = None
+    try:
+        started = time.monotonic()
+        assert publisher.connect() is False
+        assert time.monotonic() - started < 2.0
+        assert "still trying" in caplog.text
+        publisher.publish("station/test", {"n": 1})
+        assert len(publisher._queue.list()) == 1
+
+        broker = LoopbackBroker(port=port)
+
+        assert _wait_until(lambda: bool(broker.messages))
+        assert broker.messages == [b'\x00\x0cstation/test{"n": 1}']
+        assert _wait_until(lambda: not publisher._queue.list())
+        assert len(broker.peers) == 1
+    finally:
+        publisher.close()
+        if broker is not None:
+            broker.close()
+
+
 class RecordingPublisher:
     """Stands in for MqttPublisher inside the listen commands."""
 
@@ -181,9 +257,10 @@ class FinishedCapture:
     """A capture that has already stopped, so the listen loop exits at once."""
 
     unexpected_stop = False
+    publishers: list[object] = []
 
-    def __init__(self, **_: object) -> None:
-        pass
+    def __init__(self, **kwargs: object) -> None:
+        FinishedCapture.publishers.append(kwargs.get("publisher"))
 
     def add_callback(self, _: object) -> None:
         pass
@@ -202,6 +279,7 @@ class FinishedCapture:
 def run_listener(tmp_path: Path, monkeypatch):
     """Run a listen command with MQTT enabled and return its publisher."""
     RecordingPublisher.instances = []
+    FinishedCapture.publishers = []
     monkeypatch.setenv("NEO_RX_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(mqtt_publisher, "MqttPublisher", RecordingPublisher)
     monkeypatch.setattr("neo_adsb.adsb.capture.AdsbCapture", FinishedCapture)
@@ -239,6 +317,35 @@ def test_listener_fills_in_unset_mqtt_options(
         1883,
         default_topic,
     )
+
+
+@pytest.mark.parametrize(("connected", "announced"), [(True, True), (False, False)])
+def test_adsb_announces_a_connection_only_when_there_is_one(
+    run_listener, monkeypatch, caplog, connected: bool, announced: bool
+) -> None:
+    caplog.set_level(logging.INFO, logger=adsb_listen.__name__)
+    monkeypatch.setattr(RecordingPublisher, "connect", lambda self: connected)
+
+    run_listener("adsb")
+
+    assert ("MQTT: connected; publishing enabled" in caplog.text) is announced
+    # Either way the publisher stays in use, so that messages are queued.
+    assert FinishedCapture.publishers[-1] is RecordingPublisher.instances[-1]
+
+
+@pytest.mark.parametrize("mode", ["adsb", "wspr"])
+def test_listener_continues_without_a_publisher_that_cannot_start(
+    run_listener, monkeypatch, caplog, mode: str
+) -> None:
+    def fail(self: object) -> bool:
+        raise ValueError("Invalid port number.")
+
+    monkeypatch.setattr(RecordingPublisher, "connect", fail)
+
+    run_listener(mode)
+
+    assert "continuing without" in caplog.text
+    assert FinishedCapture.publishers == [None]
 
 
 @pytest.mark.parametrize("mode", ["adsb", "wspr"])

@@ -58,6 +58,7 @@ def run_listen(args: Namespace) -> int:
                 publisher.connect()
         except Exception:
             LOG.exception("Failed to create/connect publisher; continuing without")
+            publisher = None
 
     # Set up uploader if enabled
     uploader = None

@@ -163,10 +163,11 @@ def run_listen(args: Namespace) -> int:
             LOG.info(
                 "MQTT: connecting to %s:%s, topic=%s", host, port, publisher.topic
             )
-            publisher.connect()
-            LOG.info("MQTT: connected; publishing enabled")
+            if publisher.connect():
+                LOG.info("MQTT: connected; publishing enabled")
         except Exception:
             LOG.exception("Failed to create/connect publisher; continuing without")
+            publisher = None
 
     from neo_adsb.adsb.capture import AdsbCapture
 

@@ -23,16 +23,13 @@ class MockClient:
         self._publish_calls = []
         self._behavior = behavior or {}
 
-    def connect(self, host, port):
-        self._connect_calls += 1
-        fail_times = self._behavior.get("connect_fail_times", 0)
-        if self._connect_calls <= fail_times:
-            raise RuntimeError("simulated connect failure")
-        if callable(self.on_connect):
-            self.on_connect(self, None, None, 0)
+    def connect_async(self, host, port):
+        self._target = (host, port)
 
     def loop_start(self):
-        return None
+        self._connect_calls += 1
+        if callable(self.on_connect):
+            self.on_connect(self, None, None, 0)
 
     def loop_stop(self):
         return None
@@ -52,9 +49,7 @@ def test_buffer_message_when_not_connected(monkeypatch, tmp_path):
     """When disconnected, messages should be buffered to disk."""
     monkeypatch.setattr(mp._time, "sleep", lambda x: None)
 
-    # Client that never connects
-    behavior = {"connect_fail_times": 999}
-    monkeypatch.setattr(mp, "mqtt", _fake_paho(lambda: MockClient(behavior=behavior)))
+    monkeypatch.setattr(mp, "mqtt", _fake_paho(lambda: MockClient()))
 
     pub = mp.MqttPublisher(host="fake", port=1883, buffer_dir=tmp_path)
 
@@ -101,8 +96,7 @@ def test_buffer_rotation_at_capacity(monkeypatch, tmp_path):
     """When buffer reaches max size, oldest messages should be dropped."""
     monkeypatch.setattr(mp._time, "sleep", lambda x: None)
 
-    behavior = {"connect_fail_times": 999}
-    monkeypatch.setattr(mp, "mqtt", _fake_paho(lambda: MockClient(behavior=behavior)))
+    monkeypatch.setattr(mp, "mqtt", _fake_paho(lambda: MockClient()))
 
     # Small buffer size for testing
     pub = mp.MqttPublisher(
