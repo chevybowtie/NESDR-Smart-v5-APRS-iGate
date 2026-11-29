@@ -8,12 +8,15 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 from argparse import Namespace
 from collections import deque
+from dataclasses import replace
 from getpass import getpass
 from pathlib import Path
 from typing import Callable
 
+from neo_aprs.aprs.direwolf_config import write_modem_only_config
 from neo_core import config as config_module
 from neo_core.config import StationConfig
 from neo_core.diagnostics_helpers import probe_tcp_endpoint
@@ -28,8 +31,11 @@ logger.addHandler(logging.NullHandler())
 def run_setup(args: Namespace) -> int:
     """Run the onboarding workflow."""
     config_path = config_module.resolve_config_path(args.config)
+    dry_run = bool(args.dry_run)
 
-    if args.reset and config_path.exists():
+    if args.reset and dry_run:
+        logger.info("Dry run: existing configuration at %s is kept", config_path)
+    elif args.reset and config_path.exists():
         try:
             existing_config = config_module.load_config(config_path)
         except Exception:  # pragma: no cover - best effort cleanup
@@ -43,18 +49,19 @@ def run_setup(args: Namespace) -> int:
         return _run_non_interactive(config_path)
 
     try:
-        existing = _load_existing(config_path)
+        # A reset starts from scratch, including when a dry run left the file.
+        existing = None if args.reset else _load_existing(config_path)
     except ValueError as exc:
         logger.warning("Existing configuration invalid (%s); starting fresh", exc)
         existing = None
 
     try:
-        new_config = _interactive_prompt(existing)
+        new_config = _interactive_prompt(existing, update_keyring=not dry_run)
     except KeyboardInterrupt:
         logger.info("Setup cancelled by user")
         return 1
 
-    if args.dry_run:
+    if dry_run:
         logger.info("Dry run: configuration not written")
         logger.info("%s", config_module.config_summary(new_config))
         return 0
@@ -93,7 +100,14 @@ def _load_existing(config_path: Path) -> StationConfig | None:
         return None
 
 
-def _interactive_prompt(existing: StationConfig | None) -> StationConfig:
+def _interactive_prompt(
+    existing: StationConfig | None, *, update_keyring: bool = True
+) -> StationConfig:
+    """Ask for station settings and return the resulting configuration.
+
+    Settings that are not asked about keep their values from ``existing``.
+    With ``update_keyring`` false the system keyring is left untouched.
+    """
     prompt = _Prompt(existing)
 
     callsign = prompt.string(
@@ -114,13 +128,14 @@ def _interactive_prompt(existing: StationConfig | None) -> StationConfig:
         )
         if store_choice:
             try:
-                config_module.store_passcode_in_keyring(callsign, passcode)
+                if update_keyring:
+                    config_module.store_passcode_in_keyring(callsign, passcode)
                 use_keyring = True
             except ValueError as exc:
                 logger.warning("Keyring unavailable: %s", exc)
                 use_keyring = False
         else:
-            if use_keyring:
+            if use_keyring and update_keyring:
                 config_module.delete_passcode_from_keyring(callsign)
             use_keyring = False
     elif use_keyring:
@@ -196,7 +211,9 @@ def _interactive_prompt(existing: StationConfig | None) -> StationConfig:
             _default(existing, "wspr_uploader_enabled", fallback=False)
         )
 
-    return StationConfig(
+    base = existing or StationConfig(callsign=callsign, passcode=passcode)
+    return replace(
+        base,
         callsign=callsign,
         passcode=passcode,
         passcode_in_keyring=use_keyring,
@@ -381,13 +398,6 @@ def _maybe_render_direwolf_config(config: StationConfig, target_dir: Path) -> No
     replacements = {
         "AUDIO_SAMPLE_RATE": "22050",
         "CALLSIGN": config.callsign,
-        "PASSCODE": config.passcode,
-        "IGSERVER": f"{config.aprs_server} {config.aprs_port}",
-        "LATITUDE": _format_coordinate(config.latitude, fallback="REPLACE_LAT"),
-        "LONGITUDE": _format_coordinate(config.longitude, fallback="REPLACE_LON"),
-        "BEACON_COMMENT": _escape_comment(
-            config.beacon_comment or f"{config.callsign} Neo iGate"
-        ),
         "KISSPORT": str(config.kiss_port),
         "LOGDIR": str(log_dir),
     }
@@ -414,16 +424,6 @@ def _load_direwolf_template() -> str | None:
         )
     except (FileNotFoundError, OSError):  # pragma: no cover - defensive
         return None
-
-
-def _format_coordinate(value: float | None, *, fallback: str) -> str:
-    if value is None:
-        return fallback
-    return f"{value:.6f}"
-
-
-def _escape_comment(comment: str) -> str:
-    return comment.replace('"', '\\"')
 
 
 def _prompt_yes_no(message: str, *, default: bool) -> bool:
@@ -667,18 +667,27 @@ def _launch_direwolf_probe(config: StationConfig) -> None:
 
     direwolf_conf = config_module.get_config_dir() / "direwolf.conf"
     if not direwolf_conf.exists():
-        direwolf_conf = config_module.get_config_dir() / "direwolf.conf"
-
-    if not direwolf_conf.exists():
         logger.warning(
             "[WARNING] Cannot launch Direwolf probe: direwolf.conf not found"
         )
         return
 
+    with tempfile.TemporaryDirectory(prefix="neo-rx-probe-") as runtime_dir:
+        try:
+            # The probe checks the radio and modem; it must not use APRS-IS.
+            modem_conf = write_modem_only_config(direwolf_conf, Path(runtime_dir))
+        except OSError as exc:
+            logger.warning("[WARNING] Cannot prepare Direwolf probe config: %s", exc)
+            return
+        _run_direwolf_probe(rtl_cmd, modem_conf, temp_log)
+
+
+def _run_direwolf_probe(rtl_cmd: list[str], modem_conf: Path, temp_log: Path) -> None:
+    """Pipe rtl_fm into Direwolf for 15 seconds and report the end of its log."""
     direwolf_cmd = [
         "direwolf",
         "-c",
-        str(direwolf_conf),
+        str(modem_conf),
         "-r",
         "22050",
         "-t",

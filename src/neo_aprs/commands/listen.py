@@ -8,6 +8,7 @@ import os
 import signal
 import struct
 import subprocess
+import tempfile
 import threading
 import time
 import wave
@@ -29,6 +30,9 @@ from neo_aprs.aprs.aprsis_client import (  # type: ignore[import]
     RetryBackoff,
 )
 from neo_aprs.aprs.kiss_client import KISSClient, KISSClientConfig, KISSClientError  # type: ignore[import]
+from neo_aprs.aprs.beacon import BeaconSchedule, build_position_beacon
+from neo_aprs.aprs.direwolf_config import write_modem_only_config
+from neo_aprs.aprs.igate import evaluate_for_gating
 from neo_core.radio.capture import AudioCaptureError, RtlFmAudioCapture, RtlFmConfig  # type: ignore[import]
 
 try:
@@ -40,6 +44,8 @@ except ImportError:
 AUDIO_SAMPLE_RATE = 22_050
 _AUDIO_CHUNK_BYTES = 4096
 _SOFTWARE_NAME = "neo-rx"
+# q construct for packets gated by an iGate that cannot transmit.
+_RECEIVE_ONLY_Q_CONSTRUCT = "qAO"
 
 # After this many consecutive rtl_fm/Direwolf pipeline failures, give up and
 # exit non-zero instead of restarting forever, so systemd can remediate
@@ -139,6 +145,13 @@ _REAL_THREAD = threading.Thread
 
 def run_listen(args: Namespace) -> int:
     """Run the igate listening loop."""
+    # Holds files generated for this run only; removed however the run ends.
+    with tempfile.TemporaryDirectory(prefix="neo-rx-aprs-") as runtime_dir:
+        return _listen(args, Path(runtime_dir))
+
+
+def _listen(args: Namespace, runtime_dir: Path) -> int:
+    """Run the listener, writing any generated files into ``runtime_dir``."""
     config_path = config_module.resolve_config_path(getattr(args, "config", None))
     try:
         station_config = config_module.load_config(config_path)
@@ -166,6 +179,8 @@ def run_listen(args: Namespace) -> int:
         )
         return 1
 
+    aprs_enabled = not getattr(args, "no_aprsis", False)
+
     frequency_hz = getattr(args, "frequency_hz", None)
     if frequency_hz is None:
         frequency_hz = station_config.center_frequency_hz
@@ -182,21 +197,23 @@ def run_listen(args: Namespace) -> int:
         ppm=station_config.ppm_correction or 0,
         device_index=0,
     )
-    direwolf_cmd = [
-        "direwolf",
-        "-c",
-        str(direwolf_conf),
-        "-r",
-        str(rtl_config.sample_rate),
-        "-t",
-        "0",
-        "-",
-    ]
     verbose = getattr(args, "verbose", False)
 
     def _spawn_direwolf() -> subprocess.Popen[bytes]:
+        # Direwolf is only the modem here; neo-rx alone talks to APRS-IS. The
+        # copy is rewritten on each launch in case temporary files were purged.
+        modem_conf = write_modem_only_config(direwolf_conf, runtime_dir)
         return subprocess.Popen(
-            direwolf_cmd,
+            [
+                "direwolf",
+                "-c",
+                str(modem_conf),
+                "-r",
+                str(rtl_config.sample_rate),
+                "-t",
+                "0",
+                "-",
+            ],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE if verbose else subprocess.DEVNULL,
             stderr=subprocess.STDOUT if verbose else subprocess.DEVNULL,
@@ -211,11 +228,11 @@ def run_listen(args: Namespace) -> int:
     pipeline_failures = 0
 
     aprs_client: Optional[APRSISClient] = None
-    aprs_enabled = not getattr(args, "no_aprsis", False)
     aprs_config: Optional[APRSISConfig] = None
     aprs_backoff = RetryBackoff(base_delay=2.0, max_delay=120.0, multiplier=2.0)
     aprs_forwarded = 0
     aprs_failed = 0
+    aprs_filtered = 0
 
     stats_interval = 60.0
     next_stats_report = time.monotonic() + stats_interval
@@ -494,6 +511,35 @@ def run_listen(args: Namespace) -> int:
     logger.info("Connected to Direwolf KISS port; awaiting frames...")
     frame_count = 0
 
+    beacon = build_position_beacon(station_config) if aprs_enabled else None
+    if aprs_enabled and beacon is None:
+        logger.warning(
+            "No valid station latitude/longitude configured; position beacon disabled"
+        )
+    beacon_schedule = BeaconSchedule()
+
+    def _drop_aprs_connection() -> None:
+        nonlocal aprs_client
+        if aprs_client is not None:
+            aprs_client.close()
+            aprs_client = None
+        aprs_backoff.reset()
+
+    def _maintain_aprs_link() -> None:
+        """Connect if needed, check the link is alive, and beacon when due."""
+        _attempt_aprs_connect()
+        if aprs_client is None:
+            return
+        try:
+            aprs_client.check_connection()
+            if beacon is not None and beacon_schedule.due():
+                aprs_client.send_packet(beacon)
+                beacon_schedule.mark_sent()
+                logger.info("Position beacon sent to APRS-IS")
+        except APRSISClientError as exc:
+            logger.warning("APRS-IS link lost: %s; scheduling reconnect", exc)
+            _drop_aprs_connection()
+
     def _attempt_aprs_connect() -> None:
         nonlocal aprs_client
         if not aprs_enabled or aprs_config is None:
@@ -525,9 +571,9 @@ def run_listen(args: Namespace) -> int:
 
     try:
         while True:
-            _attempt_aprs_connect()
             if stop_event.is_set():
                 break
+            _maintain_aprs_link()
 
             if _pipeline_unhealthy():
                 if not _recover_pipeline("rtl_fm/Direwolf process died"):
@@ -557,35 +603,28 @@ def run_listen(args: Namespace) -> int:
             _display_frame(frame_count, frame.port, tnc2_packet)
 
             if aprs_client is not None:
-                try:
-                    # Apply configured software TOCALL for packets that were
-                    # clearly originated by this station (safe default: only
-                    # when SRC matches our configured callsign). This avoids
-                    # rewriting DST for RF-forwarded traffic.
-                    if (
-                        getattr(station_config, "software_tocall", None)
-                        and _get_source_callsign(tnc2_packet) == station_config.callsign
-                    ):
-                        tnc2_to_send = _apply_software_tocall(
-                            tnc2_packet, station_config.software_tocall
+                decision = evaluate_for_gating(tnc2_packet)
+                gated_packet = decision.packet
+                if gated_packet is None:
+                    aprs_filtered += 1
+                    logger.info(
+                        "Frame %06d not forwarded to APRS-IS: %s",
+                        frame_count,
+                        decision.reason,
+                    )
+                else:
+                    try:
+                        aprs_client.send_packet(
+                            _append_q_construct(gated_packet, station_config.callsign)
                         )
-                    else:
-                        tnc2_to_send = tnc2_packet
-
-                    tnc2_to_send = _append_q_construct(
-                        tnc2_to_send, station_config.callsign
-                    )
-                    aprs_client.send_packet(tnc2_to_send)
-                    aprs_forwarded += 1
-                except APRSISClientError as exc:
-                    aprs_failed += 1
-                    logger.warning(
-                        "APRS-IS transmission error: %s; scheduling reconnect",
-                        exc,
-                    )
-                    aprs_client.close()
-                    aprs_client = None
-                    aprs_backoff.reset()
+                        aprs_forwarded += 1
+                    except APRSISClientError as exc:
+                        aprs_failed += 1
+                        logger.warning(
+                            "APRS-IS transmission error: %s; scheduling reconnect",
+                            exc,
+                        )
+                        _drop_aprs_connection()
 
             if getattr(args, "once", False):
                 stop_event.set()
@@ -600,11 +639,12 @@ def run_listen(args: Namespace) -> int:
             ):
                 timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
                 logger.info(
-                    "[stats %s] frames=%s aprs_ok=%s aprs_fail=%s",
+                    "[stats %s] frames=%s aprs_ok=%s aprs_fail=%s aprs_filtered=%s",
                     timestamp,
                     frame_count,
                     aprs_forwarded,
                     aprs_failed,
+                    aprs_filtered,
                 )
                 next_stats_report = time.monotonic() + stats_interval
     except KeyboardInterrupt:
@@ -616,93 +656,41 @@ def run_listen(args: Namespace) -> int:
 
     if aprs_enabled:
         logger.info(
-            "Frames processed: %s (APRS-IS ok=%s, failed=%s)",
+            "Frames processed: %s (APRS-IS ok=%s, failed=%s, filtered=%s)",
             frame_count,
             aprs_forwarded,
             aprs_failed,
+            aprs_filtered,
         )
     else:
         logger.info("Frames processed: %s", frame_count)
     return 0
 
 
-def _apply_software_tocall(tnc2_line: str | bytes, tocall: str) -> str | bytes:
-    """Return a modified TNC2 line where the DEST is replaced with tocall.
-
-    Only operates on the textual TNC2 form: "SRC>DST[,PATH]:INFO". The
-    function preserves any existing path suffix (",...") and the info field.
-    Preserves the input type (bytes or str) in the output.
-    """
-    if not tocall:
-        return tnc2_line
-
-    # Work with bytes internally for safety, convert back to original type at end
-    if isinstance(tnc2_line, bytes):
-        was_bytes = True
-        line_bytes = tnc2_line
-        tocall_bytes = tocall.encode("ascii")
-    else:
-        was_bytes = False
-        line_bytes = tnc2_line.encode("ascii", errors="replace")
-        tocall_bytes = tocall.encode("ascii")
-
-    if b":" not in line_bytes or b">" not in line_bytes:
-        return tnc2_line
-
-    header, info = line_bytes.split(b":", 1)
-    try:
-        src, rest = header.split(b">", 1)
-    except ValueError:
-        return tnc2_line
-
-    # rest may contain dest[,path]
-    if b"," in rest:
-        _, path = rest.split(b",", 1)
-        new_rest = tocall_bytes + b"," + path
-    else:
-        new_rest = tocall_bytes
-
-    result = src + b">" + new_rest + b":" + info
-    return result if was_bytes else result.decode("ascii", errors="replace")
-
-
-def _get_source_callsign(tnc2_packet: str | bytes) -> str | None:
-    """Extract the source callsign from a TNC2 packet (before the >).
-
-    Handles both str and bytes input, returns str or None.
-    """
-    if isinstance(tnc2_packet, bytes):
-        tnc2_packet = tnc2_packet.decode("ascii", errors="replace")
-
-    tokens = tnc2_packet.split(":")
-    if not tokens:
-        return None
-    header = tokens[0]
-    if ">" not in header:
-        return None
-    return header.split(">", 1)[0]
-
-
 @overload
 def _append_q_construct(
-    tnc2_line: str, igate_callsign: str, q_type: str = "qAR"
+    tnc2_line: str, igate_callsign: str, q_type: str = _RECEIVE_ONLY_Q_CONSTRUCT
 ) -> str: ...
 
 
 @overload
 def _append_q_construct(
-    tnc2_line: bytes | bytearray, igate_callsign: str, q_type: str = "qAR"
+    tnc2_line: bytes | bytearray,
+    igate_callsign: str,
+    q_type: str = _RECEIVE_ONLY_Q_CONSTRUCT,
 ) -> bytes: ...
 
 
 def _append_q_construct(
-    tnc2_line: str | bytes | bytearray, igate_callsign: str, q_type: str = "qAR"
+    tnc2_line: str | bytes | bytearray,
+    igate_callsign: str,
+    q_type: str = _RECEIVE_ONLY_Q_CONSTRUCT,
 ) -> str | bytes:
     """Append a q construct hop identifying this iGate.
 
     Frames forwarded to APRS-IS must include a `q` hop describing how they
-    reached the Internet (`qAR,<igate>` for heard-via-RF traffic). This helper
-    injects the hop unless the frame already carries any q construct.
+    reached the Internet (`qAO,<igate>` for traffic heard via RF by a
+    receive-only iGate, which this one is). This helper injects the hop unless the frame already carries any q construct.
     """
 
     if isinstance(tnc2_line, (bytes, bytearray)):

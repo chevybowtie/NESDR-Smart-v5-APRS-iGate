@@ -5,13 +5,11 @@
 * **WSPR spot metadata**: Include station location (`latitude`, `longitude`, `altitude_m`) in spot data when available
 
 ### APRS Transmit Features  
-* **APRS beaconing**: Implement transmit functionality using `beacon_comment` and `software_tocall` config options
-* **Position reports**: Include configured location data in APRS packets
+* **APRS beaconing over RF**: Transmit beacons on air (the APRS-IS position beacon is implemented)
+* **Position reports**: Include `altitude_m` in the position beacon
 
 ### Configuration Options (Defined but Not Yet Used)
 * `altitude_m`: Station altitude for APRS/WSPR metadata
-* `beacon_comment`: APRS beacon comment text  
-* `software_tocall`: APRS software identifier
 * `wspr_auto_upload`: Automatic WSPRnet upload flag
 
 ## Best Practices & Tooling

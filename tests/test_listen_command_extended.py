@@ -475,7 +475,7 @@ def test_run_listen_receive_only_once(monkeypatch, tmp_path, caplog) -> None:
     assert "Frames processed: 1" in caplog.text
 
 
-def test_apply_software_tocall_before_send(monkeypatch, tmp_path, caplog) -> None:
+def test_gated_packet_destination_is_not_rewritten(monkeypatch, tmp_path, caplog) -> None:
     caplog.set_level(logging.INFO, logger="neo_aprs.commands.listen")
     caplog.clear()
     _patch_signal(monkeypatch)
@@ -565,6 +565,9 @@ def test_apply_software_tocall_before_send(monkeypatch, tmp_path, caplog) -> Non
         def connect(self) -> None:
             return None
 
+        def check_connection(self) -> None:
+            return None
+
         def send_packet(self, packet: str) -> None:
             sent_packets.append(packet)
 
@@ -584,8 +587,8 @@ def test_apply_software_tocall_before_send(monkeypatch, tmp_path, caplog) -> Non
     )
 
     assert exit_code == 0
-    # ensure we replaced the destination with configured software TOCALL
-    assert sent_packets == ["N0CALL-10>APNEO1,qAR,N0CALL-10:TEST"]
+    # Gated packets keep their destination even with a software TOCALL set.
+    assert sent_packets == ["N0CALL-10>APRS,qAO,N0CALL-10:TEST"]
 
 
 def test_run_listen_aprs_connect_failure(monkeypatch, tmp_path, caplog) -> None:

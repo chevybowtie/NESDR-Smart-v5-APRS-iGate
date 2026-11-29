@@ -4,7 +4,7 @@ Multi-mode command-line utility for turning an SDR (for example a NESDR Smart v5
 
 Features:
 
-- **APRS iGate**: Receive-only APRS with APRS-IS uplink via Direwolf
+- **APRS iGate**: Receive-only APRS with APRS-IS uplink, using Direwolf as the modem
 - **WSPR monitoring**: Multi-band propagation tracking with WSPRnet integration
 - **ADS-B monitoring**: Aircraft tracking with optional ADS-B Exchange reporting
 - **Concurrent operation**: Run APRS, WSPR, and ADS-B simultaneously on different SDRs
@@ -223,7 +223,21 @@ The listener will:
 1. Launch `rtl_fm` and pipe audio into Direwolf
 2. Read KISS frames from Direwolf
 3. Decode AX.25 payloads for console display
-4. Optionally forward packets to APRS-IS using the configured credentials
+4. Unless `--no-aprsis` is given, forward packets to APRS-IS using the configured credentials
+
+`neo-rx` is the only APRS-IS client. Direwolf is started with its own APRS-IS
+settings (`IG*`, `IBEACON`, and `sendto=IG` beacons) removed, whatever
+`direwolf.conf` says; the file itself is not changed. While listening:
+
+- Packets with `TCPIP`, `TCPXX`, `NOGATE`, or `RFONLY` in the header, and
+  queries, are not forwarded. Third-party packets are unwrapped first.
+- Forwarded packets are tagged `qAO`, marking a receive-only iGate.
+- If `latitude` and `longitude` are set under `[station]`, a position beacon is
+  sent after 30 seconds and then every 30 minutes, using `beacon_comment` and
+  the tocall `APNEO1` (override with `software_tocall`). Remove the coordinates
+  to disable it.
+- A server connection that is silent for 90 seconds is dropped and reopened.
+  Packets heard while disconnected are not sent later.
 
 For a receive-only trial on a non-standard APRS frequency, specify the
 frequency in Hz:

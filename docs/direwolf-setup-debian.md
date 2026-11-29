@@ -39,17 +39,20 @@ Either run the CLI onboarding (which will render the file automatically) or invo
 neo-rx aprs setup
 ```
 
-When `neo-rx aprs setup` completes, accept the prompt to create `direwolf.conf` and the wizard will prefill your callsign, APRS-IS server, passcode, and KISS port values. If you prefer to edit the template manually before rendering, run the setup with `--reset` to overwrite the generated file after editing.
+When `neo-rx aprs setup` completes, accept the prompt to create `direwolf.conf` and the wizard will prefill your callsign and KISS port values. If you prefer to edit the template manually before rendering, run the setup with `--reset` to overwrite the generated file after editing.
 
-Edit the file to confirm your callsign, passcode, latitude/longitude, and beacon text. Leave `ADEVICE stdin null` if you intend to use `rtl_fm` piping via `scripts/run_direwolf.sh`.
+Edit the file to confirm your callsign and KISS port. Leave `ADEVICE stdin null` if you intend to use `rtl_fm` piping via `scripts/run_direwolf.sh`.
 
 Key fields to update:
 
 - `MYCALL` – your APRS callsign with SSID (e.g., `KJ5EVH-10`)
-- `IGLOGIN` – `CALLSIGN PASSCODE` pair for APRS-IS uplink
-- `IGSERVER` – choose a tier 2 server close to you (e.g., `noam.aprs2.net 14580`)
-- `PBEACON` – adjust comment text to describe your station
 - `KISSPORT 8001` – leave as-is unless you plan to change the port for the CLI
+
+Direwolf is only the modem. Do not add `IGSERVER`, `IGLOGIN`, or `sendto=IG`
+beacons: `neo-rx aprs listen` connects to APRS-IS itself and sends the position
+beacon, using the server, passcode, location, and comment in `config.toml`. It
+ignores those lines if present, but running Direwolf separately with them would
+create a second uploader.
 
 ## 5. Run Direwolf with NESDR Audio
 
@@ -138,4 +141,4 @@ Check status with `systemctl --user status neo-rx-direwolf.service`. Disable wit
 
 ---
 
-Direwolf should now accept KISS TCP connections from the CLI and forward decoded packets to APRS-IS using your credentials. Use `tail -f ~/.local/share/neo-rx/logs/direwolf.log` or `direwolf -t 0` output to monitor packet activity.
+Direwolf should now accept KISS TCP connections and log decoded packets. Run on its own like this, it does not upload anything to APRS-IS; `neo-rx aprs listen` does that (and starts its own Direwolf, so stop this service first). Use `tail -f ~/.local/share/neo-rx/logs/direwolf.log` or `direwolf -t 0` output to monitor packet activity.

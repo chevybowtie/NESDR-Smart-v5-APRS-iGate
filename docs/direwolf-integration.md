@@ -17,7 +17,7 @@ This document outlines how the `neo-rx` CLI will interact with Direwolf for APRS
    - Requires process supervision, log handling, and graceful shutdown.
 
 ## Configuration Template
--- The template includes a KISS port definition, IGate beacon entry, and logging directory pointing to `~/.local/share/neo-rx/logs`.
+-- The template includes a KISS port definition and logging directory pointing to `~/.local/share/neo-rx/logs`. It has no APRS-IS or beacon settings: `neo-rx` handles both.
 -- Onboarding copies the template to `$XDG_CONFIG_HOME/neo-rx/direwolf.conf`, substituting operator-specific values.
 
 ## Audio Feed Strategy

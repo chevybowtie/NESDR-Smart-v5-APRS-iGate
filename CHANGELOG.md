@@ -2,6 +2,31 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Upgrade notes
+- If `latitude` and `longitude` are set under `[station]`, `neo-rx aprs listen` now publishes that position to APRS-IS itself. Remove them to disable the beacon.
+- Direwolf's APRS-IS settings (`IG*`, `IBEACON`, `sendto=IG` beacons) in an existing `direwolf.conf` are ignored by `neo-rx`, including any beacon interval or symbol set there. They can be deleted. Running Direwolf separately with them still uploads on its own.
+- Check `[upconverter] enabled` in `config.toml`: earlier versions of `aprs setup` could switch it on unintentionally.
+
+### Added
+- APRS-IS position beacon with the registered tocall `APNEO1` (override with `software_tocall`), sent after 30 seconds and then every 30 minutes.
+- APRS iGate filtering: packets with `TCPIP`, `TCPXX`, `NOGATE`, or `RFONLY` in the header, and queries, are not forwarded; third-party packets are unwrapped first. Blocked packets are logged and counted as `filtered`.
+- Detection of stalled APRS-IS connections: after 90 seconds without server data the connection is aborted, discarding undelivered data, and reopened.
+
+### Changed
+- `neo-rx` is now the only APRS-IS client; Direwolf is used purely as a modem, during listening and during the setup hardware probe.
+- Forwarded packets use the `qAO` q construct for receive-only iGates instead of `qAR`.
+- `software_tocall` now applies to the beacon only; packets heard on RF are no longer rewritten.
+- The Direwolf template no longer contains the APRS-IS passcode, server, or beacon settings.
+- The upconverter is disabled by default in new configurations.
+
+### Fixed
+- `--no-aprsis` no longer lets Direwolf upload or beacon to APRS-IS.
+- Rerunning `aprs setup` keeps settings it does not ask about.
+- `aprs setup --dry-run` no longer deletes the configuration (with `--reset`) or changes the system keyring.
+- A line break inside a packet can no longer inject a second line into the APRS-IS stream.
+
 ## [0.5.1] - 2026-09-11
 
 ### Added

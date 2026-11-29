@@ -270,10 +270,11 @@ def test_setup_writes_direwolf_config(tmp_path, monkeypatch) -> None:
     expected_log_dir = tmp_path / "xdg_data" / "neo-rx" / "logs"
 
     assert "MYCALL KJ5EVH-10" in text
-    assert "IGLOGIN KJ5EVH-10 s3cret" in text
-    assert "IGSERVER custom.aprs.net 14580" in text
-    assert "lat=30.123456 long=-97.987654" in text
-    assert 'comment="Test beacon comment"' in text
+    # neo-rx is the only APRS-IS client, so Direwolf gets no uplink settings.
+    assert "IGLOGIN" not in text
+    assert "IGSERVER" not in text
+    assert "PBEACON" not in text
+    assert "s3cret" not in text
     assert "KISSPORT 9001" in text
     assert f"LOGDIR {expected_log_dir}" in text
     assert "{{" not in text  # ensure template placeholders replaced
@@ -366,6 +367,9 @@ def test_listen_command_once(tmp_path, monkeypatch, capsys) -> None:
         def connect(self) -> None:
             self.connected = True
 
+        def check_connection(self) -> None:
+            return None
+
         def send_packet(self, packet: str) -> None:
             self.sent_packets.append(packet)
 
@@ -388,9 +392,9 @@ def test_listen_command_once(tmp_path, monkeypatch, capsys) -> None:
 
     assert exit_code == 0
     assert DummyAPRSClient.instances
-    # Listener adds q-construct; accept packet with qAR appended
+    # Listener adds q-construct; accept packet with qAO appended
     assert DummyAPRSClient.instances[0].sent_packets == [
-        "N0CALL-10>APRS,qAR,N0CALL-10:TEST"
+        "N0CALL-10>APRS,qAO,N0CALL-10:TEST"
     ]
     assert DummyAPRSClient.instances[0].closed is True
 
@@ -499,6 +503,9 @@ def test_listen_reconnect_and_stats(tmp_path, monkeypatch, capsys) -> None:
         def connect(self) -> None:
             self.connected = True
 
+        def check_connection(self) -> None:
+            return None
+
         def send_packet(self, packet: str) -> None:
             if self.instance_id == 0 and not self.sent_packets:
                 time_stub.advance(61)
@@ -526,7 +533,7 @@ def test_listen_reconnect_and_stats(tmp_path, monkeypatch, capsys) -> None:
     assert len(DummyAPRSClient.instances) >= 2
     assert DummyAPRSClient.instances[0].closed is True
     assert DummyAPRSClient.instances[-1].sent_packets == [
-        "N0CALL-10>APRS,qAR,N0CALL-10:SECOND"
+        "N0CALL-10>APRS,qAO,N0CALL-10:SECOND"
     ]
 
 

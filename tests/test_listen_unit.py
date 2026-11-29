@@ -13,18 +13,6 @@ from neo_aprs.aprs.kiss_client import KISSClient, KISSClientError
 from neo_aprs.commands import listen
 
 
-def test_apply_software_tocall_rewrites_destination() -> None:
-    original = "CALL>DEST,PATH:payload"
-    updated = listen._apply_software_tocall(original, "NEO123")
-    assert updated.startswith("CALL>NEO123,PATH")
-    assert updated.endswith(":payload")
-
-
-def test_apply_software_tocall_ignores_malformed() -> None:
-    assert listen._apply_software_tocall("invalid", "NEO123") == "invalid"
-    assert listen._apply_software_tocall("SRC>DEST", "") == "SRC>DEST"
-
-
 def test_extract_station_from_message() -> None:
     message = "[000001] port=0 CALL1>APRS something"
     assert listen._extract_station_from_message(message) == "CALL1"
@@ -102,15 +90,10 @@ def test_wait_for_kiss_exhausts_attempts(monkeypatch) -> None:
     assert result is False
 
 
-def test_apply_software_tocall_handles_missing_header() -> None:
-    tnc2_line = "SRC:PAYLOAD>INFO"
-    assert listen._apply_software_tocall(tnc2_line, "NEO123") == tnc2_line
-
-
 def test_append_q_construct_adds_path() -> None:
     original = "CALL1>DST1,PATH1:payload"
     updated = listen._append_q_construct(original, "IGATE-10")
-    assert updated == "CALL1>DST1,PATH1,qAR,IGATE-10:payload"
+    assert updated == "CALL1>DST1,PATH1,qAO,IGATE-10:payload"
 
 
 def test_append_q_construct_skips_existing_q() -> None:
@@ -122,7 +105,7 @@ def test_append_q_construct_skips_existing_q() -> None:
 def test_append_q_construct_handles_minimal_path() -> None:
     original = "CALL1>DST1:payload"
     updated = listen._append_q_construct(original, "igate")
-    assert updated == "CALL1>DST1,qAR,IGATE:payload"
+    assert updated == "CALL1>DST1,qAO,IGATE:payload"
 
 
 def test_start_keyboard_listener_reads_keys(monkeypatch) -> None:

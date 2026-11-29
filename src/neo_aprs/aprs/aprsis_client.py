@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 import io
+import select
 import socket
+import struct
 import time
 from dataclasses import dataclass
 from typing import Callable, Optional
@@ -28,6 +30,9 @@ class APRSISConfig:
     software_version: str = __version__
     filter_string: str | None = None
     timeout: float = 5.0
+    # Servers send a keepalive comment about every 20 seconds, so a link that
+    # stays silent this long is treated as dead.
+    idle_timeout: float = 90.0
 
 
 logger = logging.getLogger(__name__)
@@ -78,8 +83,12 @@ class RetryBackoff:
 
 
 class APRSISClient:
-    def __init__(self, config: APRSISConfig) -> None:
+    def __init__(
+        self, config: APRSISConfig, *, clock: Callable[[], float] | None = None
+    ) -> None:
         self._config = config
+        self._clock = clock or time.monotonic
+        self._last_received = 0.0
         self._socket: Optional[socket.socket] = None
         self._reader: Optional[io.BufferedReader] = None
         self._writer: Optional[io.BufferedWriter] = None
@@ -116,6 +125,7 @@ class APRSISClient:
             writer.write(login)
             writer.flush()
             self._await_logresp()
+            self._last_received = self._clock()
             logger.info(
                 "Connected to APRS-IS %s:%s as %s",
                 self._config.host,
@@ -138,7 +148,37 @@ class APRSISClient:
             writer.write(packet_bytes)
             writer.flush()
         except OSError as exc:
+            self._discard_unsent_on_close()
             raise APRSISClientError(f"Failed to send packet to APRS-IS: {exc}") from exc
+
+    def check_connection(self) -> None:
+        """Consume pending server data and verify the link is still alive.
+
+        Call this regularly. It never blocks. It raises ``APRSISClientError``
+        if the server closed the connection or has been silent for longer than
+        ``idle_timeout``; ``close()`` then drops any packets not yet delivered.
+        """
+        sock = self._socket
+        if sock is None:
+            raise APRSISClientError("APRS-IS connection not established")
+        try:
+            # Bounded, so a very busy server cannot keep the caller here.
+            for _ in range(64):
+                if not select.select([sock], [], [], 0)[0]:
+                    break
+                if not sock.recv(4096):
+                    self._discard_unsent_on_close()
+                    raise APRSISClientError("APRS-IS server closed the connection")
+                self._last_received = self._clock()
+        except (OSError, ValueError) as exc:
+            self._discard_unsent_on_close()
+            raise APRSISClientError(f"Failed to read from APRS-IS: {exc}") from exc
+        silent_for = self._clock() - self._last_received
+        if silent_for > self._config.idle_timeout:
+            self._discard_unsent_on_close()
+            raise APRSISClientError(
+                f"No data from APRS-IS server for {silent_for:.0f}s"
+            )
 
     def close(self) -> None:
         had = any(c is not None for c in (self._writer, self._reader, self._socket))
@@ -207,6 +247,22 @@ class APRSISClient:
         if self._config.filter_string:
             base += f" filter {self._config.filter_string}"
         return base
+
+    def _discard_unsent_on_close(self) -> None:
+        """Make ``close()`` abort the connection instead of flushing it.
+
+        Otherwise the operating system keeps trying to deliver queued packets,
+        which would reach APRS-IS late, after other iGates have reported them.
+        """
+        if self._socket is None:
+            return
+        try:
+            # SO_LINGER with a zero timeout: reset the connection on close.
+            self._socket.setsockopt(
+                socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0)
+            )
+        except OSError as exc:
+            logger.debug("Unable to set APRS-IS socket to abort on close: %s", exc)
 
     def _require_reader(self) -> io.BufferedReader:
         if self._reader is None:

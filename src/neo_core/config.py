@@ -218,7 +218,7 @@ class StationConfig:
     wspr_grid: str | None = None
     wspr_power_dbm: int = 37
     wspr_uploader_enabled: bool = False
-    upconverter_enabled: bool = True
+    upconverter_enabled: bool = False
     upconverter_lo_offset_hz: int | None = 125_000_000
     mqtt_enabled: bool = False
     mqtt_host: str | None = None
