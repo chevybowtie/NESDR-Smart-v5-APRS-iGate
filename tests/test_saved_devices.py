@@ -431,7 +431,7 @@ RTL = "--device-type rtlsdr"
             "WARNING",
             f"X=\"{RTL} --device='1090' --gain 35\"",
         ),
-        (f'X="{RTL}"', "WARNING", "Add --device 1090 after --device-type rtlsdr"),
+        (f'X="{RTL}"', "WARNING", "Add --device 1090 to RECEIVER_OPTIONS"),
         (
             f'# X="{RTL} --device 1090"\nX="{RTL}"',
             "WARNING",

@@ -41,7 +41,8 @@ it:
 curl -fsSL https://raw.githubusercontent.com/chevybowtie/NESDR-Smart-v5-APRS-iGate/HEAD/install.sh | bash
 ```
 
-It asks before installing any system packages with `sudo`. To pass options, use
+It asks before installing any system packages with `sudo`, and offers to set up
+[ADS-B reception](#ads-b-prerequisites) (`--adsb`). To pass options, use
 `| bash -s -- --dry-run` (preview the steps) or `| bash -s -- --target-dir PATH`
 (install somewhere other than `~/.local/share/neo-rx`). To uninstall, run
 `bash ~/.local/share/neo-rx/extracted/uninstall.sh`; your data and configuration
@@ -183,7 +184,7 @@ adsb = "33333333"
 
 Each command uses `--device-id` if given, otherwise the saved device, otherwise the first one. `--device-id` on `listen` and `diagnostics` applies to that run only.
 
-- **ADS-B:** `neo-rx` does not open the SDR; `readsb` or `dump1090` does. Set the same serial in the decoder's configuration (for `readsb`, `--device-type rtlsdr --device <serial>`, in that order, in `RECEIVER_OPTIONS`). `readsb` must have been built with RTL-SDR support, which Debian's `readsb` 3.14 package lacks. `adsb setup` and `adsb diagnostics` compare the saved value with `/etc/default/readsb` and show what to change. They do not check `dump1090` settings.
+- **ADS-B:** `neo-rx` does not open the SDR; `readsb` or `dump1090` does. Set the same serial in the decoder's configuration (for `readsb`, `--device-type rtlsdr --device <serial>` in `RECEIVER_OPTIONS`). The [ADS-B setup](#ads-b-prerequisites) installs a suitable decoder and does this. `adsb setup` and `adsb diagnostics` compare the saved value with `/etc/default/readsb` and show what to change. They do not check `dump1090` settings.
 - **Shared devices:** `neo-rx` warns when two modes name the same device. It compares the values as written, so it does not notice an index and a serial number that mean the same dongle.
 - **Saving** rewrites `config.toml`, as the APRS wizard does, so comments added by hand are lost.
 
@@ -391,21 +392,30 @@ Monitor aircraft traffic using dump1090/readsb. Reporting to ADS-B Exchange is d
 neo-rx adsb listen
 ```
 
-### Prerequisites
+### ADS-B prerequisites
 
-ADS-B monitoring requires a decoder daemon that owns the SDR and writes `aircraft.json`:
+ADS-B monitoring requires a decoder daemon that owns the SDR and writes `aircraft.json`; neo-rx reads that file and does not tune the SDR in ADS-B mode. Use `readsb` (recommended, with the `tar1090` map) or `dump1090-fa`.
 
-- `readsb` (recommended)
-- `dump1090-fa` or `dump1090` (alternative)
+> **Do not use `apt install readsb` on Debian 13.** That package is built without RTL-SDR support, so it cannot receive from your dongle.
 
-neo-rx reads the JSON these daemons produce; it does not tune the SDR in ADS-B mode.
-
-On Debian/Ubuntu systems (readsb):
+#### Set up the decoder and map with the installer
 
 ```bash
-sudo apt install readsb
-sudo systemctl enable --now readsb
+curl -fsSL https://raw.githubusercontent.com/chevybowtie/NESDR-Smart-v5-APRS-iGate/HEAD/install.sh | bash -s -- --adsb
 ```
+
+From a clone of this repository, run `bash install.sh --adsb`. Add `--adsb-device <serial>` to name the SDR; otherwise the installer uses the only one connected, or asks. Without `--adsb`, an interactive run asks whether to set up ADS-B, and the answer defaults to no. `--yes` alone never includes it.
+
+This runs [wiedehopf's install script](https://github.com/wiedehopf/adsb-scripts/wiki/Automatic-installation-for-readsb), third-party code, as root. Read it first if that matters to you. The step:
+
+- stops if a web server other than `lighttpd`, such as Apache, is using port 80 (if you do not need Apache: `sudo systemctl disable --now apache2`)
+- removes the distribution's `readsb` package, keeping its settings file
+- builds `readsb` with RTL-SDR support, and installs the `tar1090` map and, unless `nginx` is present, the `lighttpd` web server
+- removes any `dump1090` packages, and points `fr24feed` and `rbfeeder`, if installed, at `readsb`
+- sets `--device-type rtlsdr` and your SDR in `/etc/default/readsb`, saving the earlier file as `/etc/default/readsb.neo-rx.bak`
+- saves the SDR as the ADS-B device in your neo-rx configuration, and restarts `readsb`
+
+Afterwards, open <http://localhost/tar1090/> and run `neo-rx adsb diagnostics`. To show distances and centre the map, set your location with `sudo readsb-set-location <latitude> <longitude>`, and tune reception with `sudo readsb-gain <dB>`. A new `readsb` settings file uses automatic gain, which diagnostics reports as a warning.
 
 Optionally, install the ADS-B Exchange feeder (handles network reporting):
 
@@ -446,7 +456,7 @@ Useful flags:
 
 ### Live map
 
-If you installed `tar1090` (commonly bundled with readsb setups), you can view a
+If you installed `tar1090` ([the setup above](#ads-b-prerequisites) does), you can view a
 live map of local traffic at:
 
 - <http://localhost/tar1090/>

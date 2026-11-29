@@ -11,6 +11,8 @@ All notable changes to this project will be documented in this file.
 - Check `[upconverter] enabled` in `config.toml`: earlier versions of `aprs setup` could switch it on unintentionally.
 
 ### Added
+- `install.sh --adsb` (also offered interactively, default no) sets up ADS-B reception: `readsb` with RTL-SDR support and the `tar1090` map, using wiedehopf's install script, then points `readsb` at the chosen SDR. `--adsb-device` names it.
+- The installer's closing steps show the ADS-B commands after ADS-B setup, and mark the APRS steps as needed only for APRS.
 - An RTL-SDR can be saved for each mode in a `[devices]` table in `config.toml`, using `setup --device-id`. `listen` and `diagnostics` use it unless `--device-id` is given, and warn when two modes name the same device.
 - `--device-id` selects the RTL-SDR by serial number or index in `aprs listen` and `wspr listen`, and for the hardware checks in `setup` and `diagnostics`. `wspr diagnostics` now checks the SDR.
 - `adsb setup` and `adsb diagnostics` compare the ADS-B device with `/etc/default/readsb` and show what to change. `neo-rx` does not edit that file.
@@ -51,6 +53,7 @@ All notable changes to this project will be documented in this file.
 - The ADS-B listener no longer creates a log file that is never rotated, or logs each line twice with a relative data directory.
 - ADS-B diagnostics honours `--no-color` and `NO_COLOR`, and does not colour output that is not a terminal.
 - `make build` stops when any package fails to build, and no longer reports "Built 0 wheels" on success.
+- Documentation: the README no longer says to `apt install readsb`; Debian's package cannot use an RTL-SDR.
 - Documentation: local wheel installation commands, and log rotation (`neo-rx` rotates its own logs; only `direwolf.log` needs `logrotate`).
 - Installer: prompts work when piped from `curl`; `--yes` no longer tries to add the user to the `sudo` group; target directories containing spaces work; reinstalling no longer leaves deleted files behind; `--dry-run` changes nothing; Python older than 3.11 is rejected; the final instructions show the correct log path.
 - `--no-aprsis` no longer lets Direwolf upload or beacon to APRS-IS.

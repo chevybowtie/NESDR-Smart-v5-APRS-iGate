@@ -44,7 +44,7 @@ fi
 if [ "$1 $2" = "-m venv" ]; then
   mkdir -p "$3/bin"
   printf '#!/bin/sh\\necho "venv-python $*" >> "$STUB_LOG"\\n' > "$3/bin/python"
-  printf '#!/bin/sh\\necho "neo-rx 0.0-test"\\n' > "$3/bin/neo-rx"
+  printf '#!/bin/sh\\necho "neo-rx $*" >> "$STUB_LOG"\\necho "neo-rx 0.0-test"\\n' > "$3/bin/neo-rx"
   : > "$3/bin/activate"
   chmod +x "$3/bin/python" "$3/bin/neo-rx"
 fi
@@ -59,12 +59,54 @@ while [ "$#" -gt 1 ]; do
 done
 case "$1" in
   */releases/*) [ ! -e "$STUB_FLAGS/no-release" ] || exit 22 ;;
+  */readsb-install.sh) [ ! -e "$STUB_FLAGS/no-script" ] || exit 22 ;;
+  http://localhost/*) [ ! -e "$STUB_FLAGS/no-map" ] || exit 22 ;;
 esac
 cp "$STUB_ARCHIVE" "$output"
 """
 
 _LOGGING_STUB = """#!/bin/sh
 echo "{name} $*" >> "$STUB_LOG"
+"""
+
+# Stand-ins for what the ADS-B step asks about the system.
+_SYSTEM_STUBS = {
+    "readsb": """#!/bin/sh
+if [ -e "$STUB_FLAGS/rtlsdr" ]; then
+  echo "use with --device-type rtlsdr"
+fi
+echo "  --device-type=<type>"
+""",
+    "ss": """#!/bin/sh
+[ ! -e "$STUB_FLAGS/port-80" ] || echo "LISTEN 0 511 *:80 *:*"
+""",
+    "systemctl": """#!/bin/sh
+case "$*" in
+  "is-active --quiet lighttpd") [ -e "$STUB_FLAGS/lighttpd" ] ;;
+  "is-active --quiet readsb") [ ! -e "$STUB_FLAGS/readsb-down" ] ;;
+esac
+""",
+    "dpkg-query": """#!/bin/sh
+[ -e "$STUB_FLAGS/distro-readsb" ] && printf 'install ok installed'
+""",
+    "rtl_test": """#!/bin/sh
+cat "$STUB_FLAGS/sdrs" >&2 2>/dev/null
+exit 1
+""",
+}
+
+# sudo only records what it is asked to do, except that it performs the file
+# copies, and "running" the decoder's install script makes readsb capable.
+_ADSB_SUDO_STUB = """#!/bin/sh
+echo "sudo $*" >> "$STUB_LOG"
+case "$1" in
+  cp) shift; exec cp "$@" ;;
+  bash)
+    [ ! -e "$STUB_FLAGS/script-fails" ] || exit 1
+    : > "$STUB_FLAGS/rtlsdr"
+    mkdir -p "$TAR1090_DIR"
+    ;;
+esac
 """
 
 
@@ -96,8 +138,13 @@ class Sandbox:
             (self.tools / name).symlink_to(real)
         self.stub("python3", _PYTHON_STUB)
         self.stub("curl", _CURL_STUB)
-        for name in ("sudo", "apt-get", "usermod"):
+        for name in ("sudo", "apt-get", "usermod", "wget", "sleep"):
             self.stub(name, _LOGGING_STUB.format(name=name))
+        for name, body in _SYSTEM_STUBS.items():
+            self.stub(name, body)
+        # Never the real decoder settings or map.
+        self.readsb_config = root / "readsb.default"
+        self.map_dir = root / "tar1090"
         self.make_archive()
 
     def stub(self, name: str, body: str | None = None) -> None:
@@ -146,6 +193,8 @@ class Sandbox:
             "STUB_LOG": str(self.log),
             "STUB_FLAGS": str(self.flags),
             "STUB_ARCHIVE": str(self.archive),
+            "READSB_CONFIG": str(self.readsb_config),
+            "TAR1090_DIR": str(self.map_dir),
         }
 
     def run(
@@ -263,10 +312,10 @@ def test_installs_all_local_packages_in_one_pip_command(box: Sandbox) -> None:
 def test_yes_answer_at_the_terminal_installs_radio_tools(
     box: Sandbox, piped: bool, answer: str
 ) -> None:
-    result = box.run(INSTALL, answers=answer, piped=piped)
+    result = box.run(INSTALL, answers=answer + "n\n", piped=piped)
 
     assert result.code == 0, result.output
-    assert result.terminal.count("[y/N]") == 1
+    assert result.terminal.count("[y/N]") == 2  # radio tools, then ADS-B
     assert "Install radio tools (rtl-sdr direwolf)" in result.terminal
     assert _privileged(box.calls) == [
         "sudo apt-get update",
@@ -276,7 +325,7 @@ def test_yes_answer_at_the_terminal_installs_radio_tools(
 
 @pytest.mark.parametrize("answer", ["n\n", "\n", "maybe\n"])
 def test_other_answers_do_not_use_sudo(box: Sandbox, answer: str) -> None:
-    result = box.run(INSTALL, answers=answer, piped=True)
+    result = box.run(INSTALL, answers=answer + "n\n", piped=True)
 
     assert result.code == 0, result.output
     assert _privileged(box.calls) == []
@@ -305,10 +354,10 @@ def test_no_question_when_radio_tools_are_present(box: Sandbox) -> None:
     box.stub("rtl_fm")
     box.stub("direwolf")
 
-    result = box.run(INSTALL, answers="")
+    result = box.run(INSTALL, answers="n\n")
 
     assert result.code == 0, result.output
-    assert "[y/N]" not in result.terminal
+    assert "Install radio tools" not in result.terminal
     assert "already installed" in result.output
 
 
@@ -481,7 +530,7 @@ def test_missing_required_package_stops_when_declined(box: Sandbox) -> None:
 def test_missing_required_package_is_installed_when_agreed(box: Sandbox) -> None:
     box.flag("no-venv")
 
-    result = box.run(INSTALL, answers="y\nn\n")
+    result = box.run(INSTALL, answers="y\nn\nn\n")
 
     assert result.code == 0, result.output
     assert _privileged(box.calls) == [
@@ -518,6 +567,256 @@ def test_started_with_sh_switches_to_bash(box: Sandbox) -> None:
 
     assert result.code == 0, result.output
     assert "Usage: install.sh" in result.output
+
+
+def test_first_steps_without_adsb_are_for_aprs_only(box: Sandbox) -> None:
+    result = box.run(INSTALL)
+
+    steps = result.output.split("First steps:")[1]
+    assert "APRS iGate (these steps are needed only for APRS)" in steps
+    assert "neo-rx adsb" not in steps  # the temporary path may say "adsb"
+
+
+# -- ADS-B reception --------------------------------------------------------------
+
+_SDRS_ONE = "Found 1 device(s):\n  0:  Nooelec, NESDR SMArt v5, SN: 22222222\n"
+_SDRS_TWO = (
+    "Found 2 device(s):\n  0:  Generic, RTL2832U, SN: 33333333\n"
+    "  1:  Nooelec, NESDR SMArt v5, SN: 22222222\n"
+)
+_ORIGINAL = '# settings\nRECEIVER_OPTIONS="--gain 35"\nNET_OPTIONS="--net"\n'
+
+
+@pytest.fixture
+def adsb(box: Sandbox) -> Sandbox:
+    """A system whose readsb cannot use an SDR, with the radio tools present."""
+    box.stub("sudo", _ADSB_SUDO_STUB)
+    box.stub("rtl_fm")
+    box.stub("direwolf")
+    box.readsb_config.write_text(_ORIGINAL, encoding="utf-8")
+    (box.flags / "sdrs").write_text(_SDRS_ONE, encoding="utf-8")
+    box.flag("distro-readsb")
+    return box
+
+
+def _changes(box: Sandbox) -> list[str]:
+    """The privileged commands, without temporary paths."""
+    shortened = []
+    for call in _privileged(box.calls):
+        words = [w.rsplit("/", 1)[-1] if str(box.root) in w else w for w in call.split()]
+        shortened.append(" ".join(words))
+    return shortened
+
+
+@pytest.mark.parametrize("args", [[], ["--yes"]])
+def test_adsb_is_not_set_up_unless_asked_for(adsb: Sandbox, args: list[str]) -> None:
+    result = adsb.run(INSTALL, *args)
+
+    assert result.code == 0, result.output
+    assert "Skipping ADS-B reception" in result.output
+    assert _privileged(adsb.calls) == []
+    assert adsb.readsb_config.read_text(encoding="utf-8") == _ORIGINAL
+
+
+@pytest.mark.parametrize("answer", ["n\n", "\n"])
+def test_adsb_question_defaults_to_no(adsb: Sandbox, answer: str) -> None:
+    result = adsb.run(INSTALL, answers=answer, piped=True)
+
+    assert result.code == 0, result.output
+    # What it will do is explained before the question.
+    assert "third-party script as" in result.output
+    assert "Set up ADS-B reception" in result.terminal
+    assert _privileged(adsb.calls) == []
+
+
+@pytest.mark.parametrize(
+    ("args", "answers"),
+    [(["--adsb"], None), ([], "y\n"), (["--yes", "--adsb"], None)],
+    ids=["option", "question", "yes"],
+)
+def test_adsb_installs_the_decoder_and_points_it_at_the_sdr(
+    adsb: Sandbox, args: list[str], answers: str | None
+) -> None:
+    result = adsb.run(INSTALL, *args, answers=answers, piped=True)
+
+    assert result.code == 0, result.output
+    assert _changes(adsb) == [
+        "sudo apt-get remove -y readsb",
+        "sudo bash readsb-install.sh",
+        "sudo cp -p readsb.default readsb.default.neo-rx.bak",
+        "sudo cp readsb.default readsb.default",
+        "sudo systemctl restart readsb",
+    ]
+    assert adsb.readsb_config.read_text(encoding="utf-8") == _ORIGINAL.replace(
+        '"--gain 35"', '"--device-type rtlsdr --device 22222222 --gain 35"'
+    )
+    backup = Path(f"{adsb.readsb_config}.neo-rx.bak")
+    assert backup.read_text(encoding="utf-8") == _ORIGINAL
+    assert "neo-rx adsb setup --non-interactive --device-id 22222222" in adsb.calls
+    steps = result.output.split("First steps:")[1]
+    # ADS-B comes first, and APRS is marked as separate.
+    assert steps.index("neo-rx adsb listen") < steps.index("neo-rx aprs setup")
+    assert "Live map: http://localhost/tar1090/" in steps
+    assert "needed only for APRS" in steps
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        (
+            "--device 0 --device-type rtlsdr --gain auto --ppm 0",
+            "--device-type rtlsdr --device 44444444 --gain auto --ppm 0",
+        ),
+        (
+            "--device=old --device-type=none --gain 35",
+            "--device-type rtlsdr --device 44444444 --gain 35",
+        ),
+        ("", "--device-type rtlsdr --device 44444444"),
+    ],
+)
+def test_adsb_replaces_the_old_device_settings(
+    adsb: Sandbox, before: str, after: str
+) -> None:
+    adsb.readsb_config.write_text(f'RECEIVER_OPTIONS="{before}"', encoding="utf-8")
+
+    result = adsb.run(INSTALL, "--adsb-device", "44444444")
+
+    assert result.code == 0, result.output
+    assert adsb.readsb_config.read_text(encoding="utf-8") == (
+        f'RECEIVER_OPTIONS="{after}"\n'
+    )
+
+
+@pytest.mark.parametrize(
+    ("answer", "options"),
+    [
+        ("22222222\n", "--device-type rtlsdr --device 22222222 --gain 35"),
+        ("\n", "--device-type rtlsdr --gain 35"),
+        ('"; rm x\n', "--device-type rtlsdr --gain 35"),
+    ],
+)
+def test_adsb_asks_which_of_several_sdrs(
+    adsb: Sandbox, answer: str, options: str
+) -> None:
+    (adsb.flags / "sdrs").write_text(_SDRS_TWO, encoding="utf-8")
+
+    result = adsb.run(INSTALL, "--adsb", answers=answer, piped=True)
+
+    assert result.code == 0, result.output
+    assert "33333333" in result.terminal
+    assert f'RECEIVER_OPTIONS="{options}"' in adsb.readsb_config.read_text(
+        encoding="utf-8"
+    )
+
+
+def test_adsb_keeps_the_current_sdr_when_it_cannot_ask(adsb: Sandbox) -> None:
+    (adsb.flags / "sdrs").write_text(_SDRS_TWO, encoding="utf-8")
+    adsb.readsb_config.write_text(
+        'RECEIVER_OPTIONS="--device 1 --gain 35"\n', encoding="utf-8"
+    )
+
+    result = adsb.run(INSTALL, "--adsb")
+
+    assert result.code == 0, result.output
+    assert "name one with --adsb-device" in result.output
+    assert adsb.readsb_config.read_text(encoding="utf-8") == (
+        'RECEIVER_OPTIONS="--device-type rtlsdr --device 1 --gain 35"\n'
+    )
+    assert not any("adsb setup" in call for call in adsb.calls)
+
+
+def test_adsb_leaves_a_working_installation_alone(adsb: Sandbox) -> None:
+    adsb.flag("rtlsdr")
+    adsb.map_dir.mkdir()
+    ready = 'RECEIVER_OPTIONS="--device-type rtlsdr --device 22222222"\n'
+    adsb.readsb_config.write_text(ready, encoding="utf-8")
+    adsb.flag("port-80")
+    adsb.flag("lighttpd")
+
+    result = adsb.run(INSTALL, "--adsb")
+
+    assert result.code == 0, result.output
+    assert "already installed" in result.output
+    assert _changes(adsb) == ["sudo systemctl restart readsb"]
+    assert adsb.readsb_config.read_text(encoding="utf-8") == ready
+    assert not any("readsb-install" in call for call in adsb.calls)
+
+
+def test_adsb_stops_before_changing_anything_if_port_80_is_taken(
+    adsb: Sandbox,
+) -> None:
+    adsb.flag("port-80")
+
+    result = adsb.run(INSTALL, "--adsb")
+
+    assert result.code == 0, result.output
+    assert "port 80" in result.output
+    assert "ADS-B setup did not finish" in result.output
+    assert _privileged(adsb.calls) == []
+    assert not any("readsb-install" in call for call in adsb.calls)
+
+
+@pytest.mark.parametrize(
+    ("flag", "message", "changed"),
+    [
+        ("no-script", "Could not download", False),
+        ("script-fails", "install script failed", False),
+        ("readsb-down", "readsb is not running", True),
+        ("no-map", "map is not answering", True),
+    ],
+)
+def test_adsb_failures_are_reported(
+    adsb: Sandbox, flag: str, message: str, changed: bool
+) -> None:
+    adsb.flag(flag)
+
+    result = adsb.run(INSTALL, "--adsb")
+
+    assert result.code == 0, result.output
+    assert message in result.output
+    assert "ADS-B setup did not finish" in result.output
+    assert "installation complete" in result.output
+    assert "neo-rx adsb listen" not in result.output
+    assert (adsb.readsb_config.read_text(encoding="utf-8") != _ORIGINAL) is changed
+    if flag == "no-script":
+        assert _privileged(adsb.calls) == []
+
+
+def test_adsb_does_not_edit_settings_it_cannot_read_safely(adsb: Sandbox) -> None:
+    unusual = "RECEIVER_OPTIONS='--gain 35'\n"
+    adsb.readsb_config.write_text(unusual, encoding="utf-8")
+
+    result = adsb.run(INSTALL, "--adsb")
+
+    assert "set --device-type rtlsdr --device 22222222" in result.output
+    assert adsb.readsb_config.read_text(encoding="utf-8") == unusual
+
+
+def test_adsb_dry_run_changes_nothing(adsb: Sandbox) -> None:
+    result = adsb.run(INSTALL, "--dry-run", "--adsb-device", "22222222")
+
+    assert result.code == 0, result.output
+    assert "DRY RUN: sudo apt-get remove -y readsb" in result.output
+    assert "DRY RUN: set --device-type rtlsdr --device 22222222" in result.output
+    assert not any(c.startswith(("curl", "sudo")) for c in adsb.calls)
+    assert adsb.readsb_config.read_text(encoding="utf-8") == _ORIGINAL
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--adsb-device"],
+        ["--adsb-device", "--yes"],
+        ["--adsb-device", ""],
+        ["--adsb-device", 'a" --x'],
+    ],
+)
+def test_bad_adsb_device(box: Sandbox, args: list[str]) -> None:
+    result = box.run(INSTALL, *args)
+
+    assert result.code == 2
+    assert "--adsb-device needs a serial number or index" in result.output
+    assert box.calls == []
 
 
 # -- uninstall.sh ---------------------------------------------------------------

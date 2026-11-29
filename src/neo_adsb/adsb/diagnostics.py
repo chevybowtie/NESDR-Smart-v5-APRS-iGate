@@ -667,10 +667,9 @@ def check_readsb_device(device: str) -> DiagnosticResult | None:
             if uses_rtlsdr
             else f"readsb is not set to use an RTL-SDR, so it does not open {device!r}"
         )
-        # readsb rejects --device unless it comes after --device-type.
         remedy = (
-            f"set --device-type rtlsdr --device {device} (in that order) in "
-            f"RECEIVER_OPTIONS in {READSB_CONFIG}, {_READSB_RESTART}"
+            f"set --device-type rtlsdr --device {device} in RECEIVER_OPTIONS in "
+            f"{READSB_CONFIG}, {_READSB_RESTART}"
         )
         details["hint"] = (
             f"{_READSB_NEEDS_SUPPORT}, and {remedy}"
@@ -695,8 +694,8 @@ def check_readsb_device(device: str) -> DiagnosticResult | None:
         )
     if not found:
         details["hint"] = (
-            f"Add --device {device} after --device-type rtlsdr in RECEIVER_OPTIONS "
-            f"in {READSB_CONFIG}, {_READSB_RESTART}"
+            f"Add --device {device} to RECEIVER_OPTIONS in {READSB_CONFIG}, "
+            f"{_READSB_RESTART}"
         )
         return DiagnosticResult(
             name="adsb_device",
