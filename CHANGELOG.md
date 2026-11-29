@@ -15,6 +15,8 @@ All notable changes to this project will be documented in this file.
 - Detection of stalled APRS-IS connections: after 90 seconds without server data the connection is aborted, discarding undelivered data, and reopened.
 
 ### Changed
+- The installer asks one question about radio tools (`rtl-sdr`, `direwolf`) instead of asking about extras, and only offers system packages that are missing. All questions default to no.
+- `uninstall.sh` accepts `--target-dir`, `--purge`, and `--dry-run`, and asks before deleting logs and recorded data.
 - Internal: the largest functions (APRS, ADS-B and WSPR capture loops, ADS-B setup, and the command line) were split into smaller ones, with no intended change in behaviour.
 - WSPR mode is marked experimental: it does not currently work end to end. The problems are listed in `docs/wspr.md`, and WSPR commands print a warning.
 - `neo-rx` is now the only APRS-IS client; Direwolf is used purely as a modem, during listening and during the setup hardware probe.
@@ -25,6 +27,7 @@ All notable changes to this project will be documented in this file.
 - ADS-B MQTT messages and the aircraft log include an `on_ground` field.
 
 ### Fixed
+- Installer: prompts work when piped from `curl`; `--yes` no longer tries to add the user to the `sudo` group; target directories containing spaces work; reinstalling no longer leaves deleted files behind; `--dry-run` changes nothing; Python older than 3.11 is rejected; the final instructions show the correct log path.
 - `--no-aprsis` no longer lets Direwolf upload or beacon to APRS-IS.
 - Rerunning `aprs setup` keeps settings it does not ask about.
 - `aprs setup --dry-run` no longer deletes the configuration (with `--reset`) or changes the system keyring.

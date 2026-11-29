@@ -33,22 +33,21 @@ WSPR support is installed with `neo-rx`. It includes a `wsprd` binary (from WSJT
 
 ## Quick install (recommended)
 
-Neo-RX is not published on PyPI — install it with the interactive installer, which
-downloads a release archive, creates a virtualenv, and installs the package with
-your selected extras:
+Neo-RX is not published on PyPI — install it with the installer, which downloads
+the latest `master` archive, creates a virtualenv, and installs the packages into
+it:
 
 ```bash
-curl -fsSL -o install.sh https://raw.githubusercontent.com/chevybowtie/NESDR-Smart-v5-APRS-iGate/HEAD/install.sh
-bash install.sh
+curl -fsSL https://raw.githubusercontent.com/chevybowtie/NESDR-Smart-v5-APRS-iGate/HEAD/install.sh | bash
 ```
 
-Download the script before running it: it asks questions, and piping it straight
-into `bash` lets those prompts consume parts of the script itself.
-
-Run `bash install.sh --dry-run` to preview the steps, or add `--target-dir PATH`
-to install somewhere other than the default `~/.local/share/neo-rx`. See
-[docs/INSTALL.md](docs/INSTALL.md) for the full walkthrough, including the
-systemd unit template and manual apt package list.
+It asks before installing any system packages with `sudo`. To pass options, use
+`| bash -s -- --dry-run` (preview the steps) or `| bash -s -- --target-dir PATH`
+(install somewhere other than `~/.local/share/neo-rx`). To uninstall, run
+`bash ~/.local/share/neo-rx/extracted/uninstall.sh`; your data and configuration
+are kept unless you agree to delete them. See [docs/INSTALL.md](docs/INSTALL.md)
+for the full walkthrough, including the systemd unit templates and manual apt
+packages.
 
 The rest of this section covers installing from a local clone instead, which is
 useful for development or if you want to build your own wheels.

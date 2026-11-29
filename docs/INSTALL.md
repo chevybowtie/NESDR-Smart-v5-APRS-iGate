@@ -3,52 +3,69 @@
 This document describes the interactive `install.sh` installer and manual
 steps for installing Neo-RX on Debian 13.
 
-Quick: run the installer (interactive):
+Run the installer:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/chevybowtie/NESDR-Smart-v5-APRS-iGate/HEAD/install.sh | bash
-# or curl -fsSL https://bit.ly/49l7lnD | bash
 ```
 
-If you download the file (-O flag), you can use the following flags:
+Or download it first, to read it before running:
 
-- `--dry-run` — show actions without making changes.
-- `--yes` — assume yes to prompts (non-interactive).
-- `--target-dir PATH` — where to create the virtualenv and install files (default: `~/.local/share/neo-rx`).
-
-The installer downloads a tarball (master branch archive) and installs in a
-virtualenv. By default it will prompt for system package installation (it
-will not enable or create services automatically).
-
-The installer will first attempt to download the CI-published release asset
-at:
-
-```
-https://github.com/chevybowtie/NESDR-Smart-v5-APRS-iGate/releases/download/master-latest/repo-master.tar.gz
+```bash
+curl -fsSL -o install.sh https://raw.githubusercontent.com/chevybowtie/NESDR-Smart-v5-APRS-iGate/HEAD/install.sh
+bash install.sh
 ```
 
-If that asset is not yet available the installer falls back to the default
-branch archive at:
+Options (when piping, put them after `bash -s --`, for example
+`... | bash -s -- --dry-run`):
 
-```
-https://github.com/chevybowtie/NESDR-Smart-v5-APRS-iGate/archive/refs/heads/master.tar.gz
-```
+- `--dry-run` — show what would be done without changing anything.
+- `--yes` — answer yes to every question, which installs system packages with `sudo`.
+- `--target-dir PATH` — where to install (default: `~/.local/share/neo-rx`).
 
-No additional environment variables are required; the installer uses the
-release asset URL first and the branch archive as a fallback.
+## What the installer does
 
-Suggested apt packages (manual install):
+1. Checks for `python3` (3.11 or newer) with `venv`, `curl`, and `tar`. If any
+   are missing, it asks whether to install them with `sudo apt-get`.
+2. Asks whether to install the radio tools, `rtl-sdr` and `direwolf`, unless
+   they are already present.
+3. Downloads the `master` archive: the release asset published by CI, or the
+   branch archive if that is unavailable.
+4. Replaces `<target>/extracted` with the downloaded source.
+5. Creates or reuses `<target>/.venv` and installs the packages into it in
+   editable mode.
+
+Questions default to **no** and are read from the terminal. Without a terminal
+(for example in a script) nothing is installed with `sudo` unless you pass
+`--yes`. The installer does not change your user's groups and does not create or
+enable services. Running it again upgrades the installation in place.
+
+It refuses a target directory that already holds an `extracted` folder or a
+`.venv` that it did not create.
+
+## Installing system packages yourself
 
 ```bash
 sudo apt update
 sudo apt install -y python3 python3-venv curl tar
+sudo apt install -y rtl-sdr direwolf   # radio tools
 ```
 
-Optional packages for SDR/APRS features:
+## Uninstalling
 
 ```bash
-sudo apt install -y rtl-sdr direwolf sox
+bash ~/.local/share/neo-rx/extracted/uninstall.sh
 ```
+
+This removes the program (`.venv` and `extracted`), then asks separately whether
+to delete logs and recorded data, and the configuration in `~/.config/neo-rx`.
+Both are kept unless you answer yes.
+
+- `--target-dir PATH` — the directory given to the installer, if not the default.
+- `--purge` — delete logs, data, and configuration without asking.
+- `--dry-run` — show what would be deleted.
+
+## After installing
 
 After running the installer, render and review the Direwolf configuration:
 
@@ -134,12 +151,9 @@ Save each as `~/.config/systemd/user/neo-rx-<mode>.service`, then enable with
 service instead of `systemd --user`, adapt the same units under
 `/etc/systemd/system/` and drop the `%h` prefix from `ExecStart`.
 
-Note: `Restart=on-failure` only helps when the process actually exits
-non-zero on failure. As of this writing, the WSPR listener can exit 0 after
-a hardware/init failure, and the APRS listener's audio-capture thread can
-die without stopping the main process — in both cases systemd won't see a
-failure to restart from. See `HARDENING.md` items 1 and 3 for the underlying
-issue.
+Note: `Restart=on-failure` only helps when the process exits non-zero. The WSPR
+listener does not yet do so for every SDR failure; see
+[WSPR known problems](wspr.md#known-problems), problem 5.
 
 For a receive-only trial, add `--no-aprsis` to the command. To monitor a
 frequency other than the default 144.390 MHz, add
@@ -150,8 +164,3 @@ neo-rx aprs listen --frequency-hz 146520000 --no-aprsis
 ```
 
 Use `neo-rx aprs listen --help` to display all listener options.
-
-If you want the installer to automatically fetch a master archive from GitHub
-when pushes to `master` occur, create a GitHub Actions job that produces a
-branch archive URL — a placeholder workflow file is included in the repo as
-`.github/workflows/generate-archive.yml` (implement CI later).
