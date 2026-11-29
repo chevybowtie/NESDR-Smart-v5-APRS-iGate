@@ -42,13 +42,13 @@ build:
 	@for pkg in $(PACKAGES); do \
 		if [ "$$pkg" = "neo_rx" ]; then \
 			echo "Building $$pkg (metapackage)..."; \
-			$(VENV_DIR)/bin/python -m build .; \
+			$(VENV_DIR)/bin/python -m build . || exit 1; \
 		else \
 			echo "Building $$pkg..."; \
-			$(VENV_DIR)/bin/python -m build src/$$pkg; \
+			$(VENV_DIR)/bin/python -m build src/$$pkg || exit 1; \
 		fi \
 	done
-	@echo "✓ Built $(shell ls -1 dist/*.whl | wc -l) wheels"
+	@echo "✓ Build complete: wheels are in dist/ and src/*/dist/"
 
 clean:
 	rm -rf dist build src/*/*.egg-info *.egg-info

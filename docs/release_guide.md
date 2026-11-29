@@ -273,11 +273,10 @@ Create an isolated environment and test the built wheels:
 python -m venv .venv-smoke
 source .venv-smoke/bin/activate
 
-# Install runtime dependencies first (not in wheels)
-pip install tomli-w numpy pyrtlsdr requests
-
-# Install all built wheels
-pip install dist/neo_rx-0.2.9-py3-none-any.whl
+# Install the metapackage, finding the other neo-* wheels in their own dist
+# directories. Third-party dependencies come from PyPI.
+pip install dist/neo_rx-0.2.9-py3-none-any.whl \
+  $(for d in src/*/dist; do printf -- '--find-links %s ' "$d"; done)
 
 # Verify installation
 neo-rx --version  # Should output: neo-rx 0.2.9

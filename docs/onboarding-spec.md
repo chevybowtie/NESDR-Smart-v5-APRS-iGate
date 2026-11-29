@@ -54,7 +54,7 @@ This document defines the interactive setup commands (`neo-rx aprs setup`, `neo-
 6. **Telemetry & Logging Setup**
    - Ask user if they want local logs retained and whether anonymized metrics may be collected (default off).
    - Ensure `~/.local/share/neo-rx/logs/{aprs,wspr}` exists (or per-instance paths when using `--instance-id`).
-   - Display guidance for host-managed rotation (recommend a weekly `logrotate` rule).
+   - Explain that `neo-rx` rotates its own logs weekly, and that only `direwolf.log` (from `scripts/run_direwolf.sh`) needs a host `logrotate` rule.
 
 7. **Validation Run**
    - Optionally perform end-to-end dry run using bundled sample IQ:

@@ -27,6 +27,8 @@ All notable changes to this project will be documented in this file.
 - ADS-B MQTT messages and the aircraft log include an `on_ground` field.
 
 ### Fixed
+- `make build` stops when any package fails to build, and no longer reports "Built 0 wheels" on success.
+- Documentation: local wheel installation commands, and log rotation (`neo-rx` rotates its own logs; only `direwolf.log` needs `logrotate`).
 - Installer: prompts work when piped from `curl`; `--yes` no longer tries to add the user to the `sudo` group; target directories containing spaces work; reinstalling no longer leaves deleted files behind; `--dry-run` changes nothing; Python older than 3.11 is rejected; the final instructions show the correct log path.
 - `--no-aprsis` no longer lets Direwolf upload or beacon to APRS-IS.
 - Rerunning `aprs setup` keeps settings it does not ask about.

@@ -151,10 +151,24 @@ Config:
 - Add unit tests for formatting and error mapping.
 
 ## Log retention
-`neo-rx` keeps each logfile open until the CLI exits, so retention is delegated to the host. A user-level `logrotate` stanza meets the weekly/4-week requirement without modifying the Python logging setup:
+`neo-rx` rotates its own files weekly (at the end of Monday, 00:00 UTC Tuesday) and keeps 12 weeks of old copies. Each variable below changes the number of weeks:
+
+| File, under the data directory | Variable |
+|------|----------|
+| `logs/<mode>/neo-rx.log` | `NEO_RX_LOG_RETENTION_WEEKS` |
+| `adsb/adsb_aircraft.jsonl` | `NEO_RX_ADSB_LOG_RETENTION_WEEKS` |
+| `wspr/runs/<label>/wspr_spots.jsonl` | `NEO_RX_WSPR_LOG_RETENTION_WEEKS` |
+
+A file is rotated when a running process first writes to it after the rollover time. Do not add `logrotate` rules for these files.
+
+One exception: when `adsb listen` is given both `--data-dir` (or `NEO_RX_DATA_DIR`) and an instance ID, it also writes `instances/<id>/logs/adsb/neo-rx.log`, which is not rotated.
+
+### Direwolf log
+
+`scripts/run_direwolf.sh` appends to `logs/direwolf.log`, which nothing rotates. (`neo-rx aprs listen` does not write this file.) If you use the script, a `logrotate` rule keeps it to four weeks. Save this as `~/.config/neo-rx/logrotate.conf`:
 
 ```conf
-~/.local/share/neo-rx/logs/*.log {
+~/.local/share/neo-rx/logs/direwolf.log {
   weekly
   rotate 4
   compress
@@ -164,7 +178,11 @@ Config:
 }
 ```
 
-- Place the rule in `/etc/logrotate.d/neo-rx` (system-wide) or `~/.config/logrotate.d/` when running per-user.
-- Keep `copytruncate` unless you restart the `neo-rx` process during rotation; the CLI and helper scripts hold the file descriptor open.
-- Add `create 0640 <user> <group>` or `su <user> <group>` if root invokes `logrotate` for files owned by the service user.
-- For systemd units, replace `copytruncate` with a `postrotate systemctl --user restart neo-rx-listen.service` block when you prefer clean file handles over truncation.
+Then run it daily as your own user, for example from `crontab -e`:
+
+```
+@daily /usr/sbin/logrotate --state $HOME/.local/state/neo-rx-logrotate.state $HOME/.config/neo-rx/logrotate.conf
+```
+
+- `copytruncate` lets the script keep writing to the same file. Without it, restart the service that runs the script from a `postrotate` block.
+- The state file's directory (`~/.local/state`) must exist.

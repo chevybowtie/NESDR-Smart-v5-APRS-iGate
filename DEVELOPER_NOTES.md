@@ -87,9 +87,17 @@ git push origin --tags
 
 ### User installation
 
-- Not published to PyPI (`LicenseRef-Proprietary`). Install via the `install.sh` curl one-liner (see `docs/INSTALL.md`) or build local wheels with `make build` and `pip install dist/neo_rx-*.whl`.
-- Install specific subpackage from a local build: `pip install dist/neo_aprs-*.whl`
-- Offline install: `pip install --no-index --find-links dist neo-rx==x.y.z`
+- Not published to PyPI (`LicenseRef-Proprietary`). Install via the `install.sh` curl one-liner (see `docs/INSTALL.md`) or from locally built wheels.
+- `make build` writes the metapackage wheel to `dist/` and each sub-package wheel to its own `src/<package>/dist/`, so `pip` needs `--find-links` for each of them:
+
+  ```bash
+  make build
+  links=$(for d in src/*/dist; do printf -- '--find-links %s ' "$d"; done)
+  pip install dist/neo_rx-*.whl $links
+  ```
+
+- Install a specific sub-package from a local build, with the same `$links`: `pip install src/neo_aprs/dist/neo_aprs-*.whl $links`
+- Offline install: while online, collect every wheel (including third-party dependencies) with `pip wheel --wheel-dir wheelhouse dist/neo_rx-*.whl $links`, copy `wheelhouse/` to the target, then run `pip install --no-index --find-links wheelhouse neo-rx==x.y.z`. The wheels must be collected on a matching Python version and CPU architecture.
 - Verify: `neo-rx --version`, `neo-rx aprs diagnostics --json`
 
 ### Notes & compatibility

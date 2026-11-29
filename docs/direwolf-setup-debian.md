@@ -132,7 +132,7 @@ systemctl --user enable --now neo-rx-direwolf.service
 
 Replace `%h/path/to/neo-rx` with the actual location of your clone (or installer target directory, e.g. `~/.local/share/neo-rx`).
 
-Log files still land in `~/.local/share/neo-rx/logs/`. Add a host-level `logrotate` rule (weekly, `rotate 4`, `compress`) targeting `~/.local/share/neo-rx/logs/*.log` so Direwolf and CLI logs expire after four weeks. When running under systemd you have two options:
+The script appends to `~/.local/share/neo-rx/logs/direwolf.log`, which nothing rotates; `neo-rx` rotates its own logs. Add a `logrotate` rule for `direwolf.log` as described under [Log retention](diagnostics.md#log-retention). When running under systemd you have two options:
 
 - Keep `copytruncate` in the `logrotate` stanza so Direwolf keeps writing uninterrupted.
 - Or omit `copytruncate` and add a `postrotate systemctl --user restart neo-rx-direwolf.service` block so the service reopens a fresh file when rotation occurs.
