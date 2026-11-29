@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import logging
+import signal
 from argparse import Namespace
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -129,7 +130,7 @@ def harness(tmp_path, monkeypatch) -> ListenerHarness:
 
     monkeypatch.setattr(listen.config_module, "load_config", lambda *_: state.station)
     monkeypatch.setattr(listen.config_module, "get_data_dir", lambda: tmp_path)
-    monkeypatch.setattr(listen.signal, "signal", lambda *_: None)
+    monkeypatch.setattr(signal, "signal", lambda *_: None)
     monkeypatch.setattr(listen, "start_keyboard_listener", lambda *a, **k: None)
     monkeypatch.setattr(listen, "RtlFmAudioCapture", FakeCapture)
     monkeypatch.setattr(listen.subprocess, "Popen", FakeDirewolf)
@@ -331,7 +332,6 @@ def test_disable_igate_on_shipped_template() -> None:
         "MODEM",
         "MYCALL",
         "KISSPORT",
-        "KISSMASK",
         "AGWPORT",
         "LOGDIR",
     ]

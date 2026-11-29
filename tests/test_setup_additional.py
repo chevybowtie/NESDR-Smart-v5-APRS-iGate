@@ -63,9 +63,6 @@ def test_interactive_prompt_keyring_store(monkeypatch) -> None:
             "Beacon",  # comment
             "192.0.2.1",  # kiss host
             "9001",  # kiss port
-            "EM12ab",  # wspr grid
-            "37",  # wspr power
-            "y",  # wspr uploader enabled
         ]
     )
     passwords = iter(["pass123", "pass123"])
@@ -91,9 +88,6 @@ def test_interactive_prompt_keyring_store(monkeypatch) -> None:
     assert config.latitude == pytest.approx(30.5)
     assert config.longitude == pytest.approx(-97.7)
     assert config.kiss_port == 9001
-    assert config.wspr_grid == "EM12ab"
-    assert config.wspr_power_dbm == 37
-    assert config.wspr_uploader_enabled is True
     assert store_calls == [("N0TEST-1", "pass123")]
 
 

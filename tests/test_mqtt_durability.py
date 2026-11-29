@@ -11,6 +11,7 @@ def _fake_paho(factory):
     return types.SimpleNamespace(
         Client=lambda _api_version: factory(),
         CallbackAPIVersion=types.SimpleNamespace(VERSION2=2),
+        MQTT_ERR_SUCCESS=0,
     )
 
 
@@ -45,7 +46,7 @@ class MockClient:
         if self._attempts <= pub_fail:
             raise RuntimeError("simulated publish failure")
         self._publish_calls.append((topic, body))
-        return None
+        return types.SimpleNamespace(rc=0)
 
 
 def test_queue_persists_across_restart(monkeypatch, tmp_path):

@@ -199,7 +199,7 @@ def test_listen_runs_capture_processes_commands_and_stops(
         ),
     )
     monkeypatch.setattr(listen.threading, "Timer", lambda *_args, **_kwargs: argparse.Namespace(
-        start=lambda: None
+        start=lambda: None, cancel=lambda: None
     ))
 
     assert listen.run_listen(argparse.Namespace(json_path=str(json_path), poll_interval=0.01)) == 0
@@ -262,7 +262,9 @@ def test_listen_unique_aircraft_count_survives_lru_eviction(
     monkeypatch.setattr(
         listen.threading,
         "Timer",
-        lambda *_args, **_kwargs: argparse.Namespace(start=lambda: None),
+        lambda *_args, **_kwargs: argparse.Namespace(
+            start=lambda: None, cancel=lambda: None
+        ),
     )
 
     assert (

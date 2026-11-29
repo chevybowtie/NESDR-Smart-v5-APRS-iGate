@@ -178,41 +178,8 @@ def _interactive_prompt(
         maximum=65535,
     )
 
-    # Only prompt for WSPR details when an existing config already enabled WSPR.
-    # This keeps the interactive flow compact for new users and preserves test
-    # expectations which don't provide answers for WSPR prompts.
-    if config_module.keyring_supported() or (
-        existing is not None
-        and bool(_default(existing, "wspr_enabled", fallback=False))
-    ):
-        wspr_grid = prompt.optional_string(
-            "WSPR reporter grid (Maidenhead, e.g. EM12ab)",
-            default=_default(existing, "wspr_grid"),
-        )
-        wspr_power_dbm = prompt.integer(
-            "Reported WSPR transmit power (dBm)",
-            default=_default(existing, "wspr_power_dbm", fallback=37),
-        )
-        wspr_uploader_enabled = _prompt_yes_no(
-            "Enable WSPR uploader queue (collect spots for later upload)?",
-            default=bool(_default(existing, "wspr_uploader_enabled", fallback=False)),
-        )
-    else:
-        _wspr_grid_def = _default(existing, "wspr_grid")
-        wspr_grid = None if _wspr_grid_def is None else str(_wspr_grid_def)
-
-        _wspr_power_def = _default(existing, "wspr_power_dbm", fallback=37)
-        try:
-            wspr_power_dbm = int(_wspr_power_def)  # type: ignore[arg-type]
-        except Exception:
-            wspr_power_dbm = 37
-
-        wspr_uploader_enabled = bool(
-            _default(existing, "wspr_uploader_enabled", fallback=False)
-        )
-
     base = existing or StationConfig(callsign=callsign, passcode=passcode)
-    return replace(
+    config = replace(
         base,
         callsign=callsign,
         passcode=passcode,
@@ -224,9 +191,35 @@ def _interactive_prompt(
         beacon_comment=beacon_comment,
         kiss_host=kiss_host,
         kiss_port=kiss_port,
-        wspr_grid=wspr_grid,
-        wspr_power_dbm=wspr_power_dbm,
-        wspr_uploader_enabled=wspr_uploader_enabled,
+    )
+    # WSPR is experimental, so its questions are asked only if it is already
+    # configured. Otherwise the existing (or default) values are left alone.
+    if _has_wspr_settings(config):
+        config = _prompt_wspr_settings(prompt, config)
+    return config
+
+
+def _has_wspr_settings(config: StationConfig) -> bool:
+    """True if any WSPR setting shows that the station uses WSPR."""
+    return bool(config.wspr_enabled or config.wspr_grid or config.wspr_uploader_enabled)
+
+
+def _prompt_wspr_settings(prompt: _Prompt, config: StationConfig) -> StationConfig:
+    """Ask for the WSPR reporting settings, offering the current values."""
+    return replace(
+        config,
+        wspr_grid=prompt.optional_string(
+            "WSPR reporter grid (Maidenhead, e.g. EM12ab)",
+            default=config.wspr_grid,
+        ),
+        wspr_power_dbm=prompt.integer(
+            "Reported WSPR transmit power (dBm)",
+            default=config.wspr_power_dbm,
+        ),
+        wspr_uploader_enabled=_prompt_yes_no(
+            "Enable WSPR uploader queue (collect spots for later upload)?",
+            default=config.wspr_uploader_enabled,
+        ),
     )
 
 

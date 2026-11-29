@@ -10,6 +10,7 @@ import time
 import warnings
 from argparse import Namespace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Callable
 
 import pytest
@@ -28,10 +29,11 @@ class FakePahoClient:
     def __init__(self) -> None:
         self.published: list[tuple[str, str]] = []
 
-    def publish(self, topic: str, body: str) -> None:
+    def publish(self, topic: str, body: str) -> SimpleNamespace:
         if not topic:
             raise ValueError("Invalid topic.")
         self.published.append((topic, body))
+        return SimpleNamespace(rc=0)
 
 
 def _publisher(tmp_path: Path) -> mqtt_publisher.MqttPublisher:

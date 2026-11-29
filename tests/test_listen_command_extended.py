@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import logging
+import signal
 from argparse import Namespace
 from queue import Queue
 from types import SimpleNamespace
@@ -32,8 +33,8 @@ def _patch_signal(monkeypatch: pytest.MonkeyPatch) -> None:
         _SignalState.handlers[sig] = handler
         return previous
 
-    monkeypatch.setattr(listen.signal, "getsignal", fake_getsignal)
-    monkeypatch.setattr(listen.signal, "signal", fake_signal)
+    monkeypatch.setattr(signal, "getsignal", fake_getsignal)
+    monkeypatch.setattr(signal, "signal", fake_signal)
 
 
 def test_direwolf_output_reader_logs_process_output(caplog) -> None:

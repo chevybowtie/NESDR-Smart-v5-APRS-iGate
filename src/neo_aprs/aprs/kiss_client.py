@@ -1,6 +1,7 @@
 """Minimal KISS TCP client for connecting to Direwolf."""
 
 from __future__ import annotations
+import logging
 import socket
 from collections.abc import ByteString
 from dataclasses import dataclass
@@ -11,6 +12,8 @@ FEND = 0xC0
 FESC = 0xDB
 TFEND = 0xDC
 TFESC = 0xDD
+
+logger = logging.getLogger(__name__)
 
 
 class KISSCommand(IntEnum):
@@ -98,8 +101,10 @@ class KISSClient:
         command_value = int(KISSCommand(command))
         frame = bytearray()
         frame.append(FEND)
-        frame.append(((command_value & 0x0F) << 4) | (port & 0x0F))
-        frame.extend(_kiss_escape(payload_bytes))
+        # Type byte: port in the high nibble, command in the low nibble. It is
+        # escaped with the payload, as port 12 data would otherwise be a FEND.
+        type_byte = ((port & 0x0F) << 4) | (command_value & 0x0F)
+        frame.extend(_kiss_escape(bytes([type_byte]) + payload_bytes))
         frame.append(FEND)
         try:
             sock.sendall(frame)
@@ -123,25 +128,33 @@ class KISSClient:
         self.close()
 
     def _extract_frame(self) -> KISSFrame | None:
-        start = self._buffer.find(FEND)
-        if start == -1:
-            self._buffer.clear()
-            return None
-        if start > 0:
-            del self._buffer[:start]
-        end = self._buffer.find(FEND, 1)
-        if end == -1:
-            return None
-        frame_bytes = bytes(self._buffer[1:end])
-        del self._buffer[: end + 1]
-        if not frame_bytes:
-            return None
-        header = frame_bytes[0]
-        port = header & 0x0F
-        command_value = (header & 0xF0) >> 4
-        command = KISSCommand(command_value)
-        payload = _kiss_unescape(frame_bytes[1:])
-        return KISSFrame(port=port, command=command, payload=payload)
+        """Take the next complete frame from the buffer, if there is one.
+
+        Repeated delimiters and frames with unknown commands are skipped. A
+        closing delimiter is kept, because it may also open the next frame.
+        """
+        while True:
+            start = self._buffer.find(FEND)
+            if start == -1:
+                self._buffer.clear()
+                return None
+            end = self._buffer.find(FEND, start + 1)
+            if end == -1:
+                del self._buffer[:start]
+                return None
+            frame_bytes = bytes(self._buffer[start + 1 : end])
+            del self._buffer[:end]
+            if not frame_bytes:
+                continue
+            content = _kiss_unescape(frame_bytes)
+            # Type byte: port in the high nibble, command in the low nibble.
+            port, command_value = divmod(content[0], 16)
+            try:
+                command = KISSCommand(command_value)
+            except ValueError:
+                logger.debug("Ignoring KISS frame with command %#x", command_value)
+                continue
+            return KISSFrame(port=port, command=command, payload=content[1:])
 
     def _require_socket(self) -> socket.socket:
         if self._socket is None:

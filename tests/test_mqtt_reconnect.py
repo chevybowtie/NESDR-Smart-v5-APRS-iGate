@@ -11,6 +11,7 @@ def _fake_paho(factory):
     return types.SimpleNamespace(
         Client=lambda _api_version: factory(),
         CallbackAPIVersion=types.SimpleNamespace(VERSION2=2),
+        MQTT_ERR_SUCCESS=0,
     )
 
 
@@ -43,7 +44,7 @@ class MockClient:
         fail_times = self._behavior.get("publish_fail_times", 0)
         if len(self._publish_calls) <= fail_times:
             raise RuntimeError("simulated publish failure")
-        return None
+        return types.SimpleNamespace(rc=0)
 
 
 def _patch_client(monkeypatch, behavior):

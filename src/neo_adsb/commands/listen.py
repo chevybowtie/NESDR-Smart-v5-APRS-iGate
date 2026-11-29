@@ -17,6 +17,7 @@ from pathlib import Path
 
 from neo_core import config as config_module
 from neo_core.rotation import build_log_file_handler
+from neo_core.signals import shutdown_signals
 from neo_core.term import start_keyboard_listener, process_commands
 
 LOG = logging.getLogger(__name__)
@@ -206,6 +207,11 @@ class _TrafficMonitor:
         self._current_count = 0
         self._start_time = datetime.now(timezone.utc)
         self._pause_until = 0.0
+        self._logging_pause = _LoggingPause()
+
+    def close(self) -> None:
+        """Undo anything still pending when monitoring ends."""
+        self._logging_pause.end()
 
     def on_aircraft(self, aircraft_list: list) -> None:
         """Callback for aircraft updates."""
@@ -244,7 +250,7 @@ class _TrafficMonitor:
         """Display session totals."""
         # Pause display updates for 5 seconds
         self._pause_until = time.monotonic() + 5.0
-        _quieten_logging(5.0)
+        self._logging_pause.start(5.0)
         runtime = datetime.now(timezone.utc) - self._start_time
         print(
             f"\n{'=' * 50}\n"
@@ -257,21 +263,58 @@ class _TrafficMonitor:
         )
 
 
-def _quieten_logging(seconds: float) -> None:
-    """Temporarily suppress INFO/DEBUG logs to avoid MQTT noise on screen."""
-    root_logger = logging.getLogger()
-    original_level = root_logger.level
-    root_logger.setLevel(logging.WARNING)
-    threading.Timer(seconds, lambda: root_logger.setLevel(original_level)).start()
+class _LoggingPause:
+    """Hide routine log messages for a while, so a summary stays readable.
+
+    Starting again during a pause extends it; the level in force before the
+    first start is the one restored.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._timer: threading.Timer | None = None
+        self._generation = 0
+        self._level = logging.NOTSET
+
+    def start(self, seconds: float) -> None:
+        """Show only warnings and errors for ``seconds`` from now."""
+        root_logger = logging.getLogger()
+        with self._lock:
+            if self._timer is None:
+                self._level = root_logger.level
+            else:
+                self._timer.cancel()
+            # Never make a level that is already stricter more talkative.
+            root_logger.setLevel(max(self._level, logging.WARNING))
+            self._generation += 1
+            self._timer = threading.Timer(
+                seconds, self._expire, args=(self._generation,)
+            )
+            self._timer.daemon = True
+            self._timer.start()
+
+    def end(self) -> None:
+        """End any pause immediately."""
+        with self._lock:
+            if self._timer is not None:
+                self._timer.cancel()
+                self._restore()
+
+    def _expire(self, generation: int) -> None:
+        with self._lock:
+            # A timer superseded just as it fired must not end the new pause.
+            if generation == self._generation and self._timer is not None:
+                self._restore()
+
+    def _restore(self) -> None:
+        logging.getLogger().setLevel(self._level)
+        self._timer = None
 
 
 def _run_until_stopped(capture, monitor: _TrafficMonitor) -> None:
     """Run the capture, handling key presses, until quit or interrupted."""
     stop_event = threading.Event()
     command_queue: "Queue[str]" = Queue()
-    kb_thread = start_keyboard_listener(
-        stop_event, command_queue, name="neo-rx-adsb-keyboard"
-    )
 
     def _quit() -> None:
         print("\nExiting ADS-B monitor...\n", flush=True)
@@ -280,24 +323,28 @@ def _run_until_stopped(capture, monitor: _TrafficMonitor) -> None:
 
     commands = {"q": _quit, "v": monitor.show_version, "s": monitor.show_summary}
 
-    capture.start()
-    print("\nADS-B monitoring started. Press 's' for summary, 'q' to quit.\n")
-    print(
-        "View live traffic: http://localhost/tar1090/, view your contribution: https://adsbexchange.com/myip/\n",
-        flush=True,
-    )
-
-    try:
-        while capture.is_running() and not stop_event.is_set():
-            time.sleep(1)
-            process_commands(command_queue, commands)
-    except KeyboardInterrupt:
-        LOG.info("ADS-B monitoring interrupted by user")
-    finally:
-        capture.stop()
-        stop_event.set()
-        if kb_thread and kb_thread.is_alive():
-            kb_thread.join(timeout=1)
+    with shutdown_signals(stop_event):
+        kb_thread = start_keyboard_listener(
+            stop_event, command_queue, name="neo-rx-adsb-keyboard"
+        )
+        try:
+            capture.start()
+            print("\nADS-B monitoring started. Press 's' for summary, 'q' to quit.\n")
+            print(
+                "View live traffic: http://localhost/tar1090/, view your contribution: https://adsbexchange.com/myip/\n",
+                flush=True,
+            )
+            while capture.is_running() and not stop_event.is_set():
+                time.sleep(1)
+                process_commands(command_queue, commands)
+        except KeyboardInterrupt:
+            LOG.info("ADS-B monitoring interrupted by user")
+        finally:
+            capture.stop()
+            stop_event.set()
+            if kb_thread and kb_thread.is_alive():
+                kb_thread.join(timeout=1)
+            monitor.close()
 
 
 def _display_aircraft(aircraft_list: list) -> None:

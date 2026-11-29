@@ -12,6 +12,7 @@ import threading
 from queue import Queue
 
 from neo_core import config as config_module
+from neo_core.signals import shutdown_signals
 from neo_core.term import start_keyboard_listener, process_commands
 from datetime import datetime, timezone
 
@@ -52,9 +53,7 @@ def run_listen(args: Namespace) -> int:
 
             publisher = make_publisher_from_config(cfg)
             if publisher:
-                publisher.topic = (
-                    getattr(cfg, "mqtt_topic", None) or DEFAULT_MQTT_TOPIC
-                )
+                publisher.topic = getattr(cfg, "mqtt_topic", None) or DEFAULT_MQTT_TOPIC
                 publisher.connect()
         except Exception:
             LOG.exception("Failed to create/connect publisher; continuing without")
@@ -139,35 +138,33 @@ def run_listen(args: Namespace) -> int:
         except Exception:
             pass
 
-    capture.start()
-    try:
-        while capture.is_running() and not stop_event.is_set():
-            time.sleep(1)
-            process_commands(
-                command_queue,
-                {
-                    "q": lambda: (
-                        print("\nExiting WSPR monitor...\n", flush=True),
-                        stop_event.set(),
-                        capture.stop(),
-                    ),
-                    "v": lambda: (
-                        print(
-                            f"\nneo-rx {__import__('neo_core').__version__}\n", flush=True
-                        )
-                        if hasattr(__import__("neo_core"), "__version__")
-                        else print("\nneo-rx\n", flush=True)
-                    ),
-                    "s": _emit_wspr_summary,
-                },
-            )
-    except KeyboardInterrupt:
-        LOG.info("WSPR monitoring interrupted by user")
-    finally:
-        capture.stop()
-        stop_event.set()
-        if kb_thread and kb_thread.is_alive():
-            kb_thread.join(timeout=1)
+    commands = {
+        "q": lambda: (
+            print("\nExiting WSPR monitor...\n", flush=True),
+            stop_event.set(),
+            capture.stop(),
+        ),
+        "v": lambda: (
+            print(f"\nneo-rx {__import__('neo_core').__version__}\n", flush=True)
+            if hasattr(__import__("neo_core"), "__version__")
+            else print("\nneo-rx\n", flush=True)
+        ),
+        "s": _emit_wspr_summary,
+    }
+
+    with shutdown_signals(stop_event):
+        try:
+            capture.start()
+            while capture.is_running() and not stop_event.is_set():
+                time.sleep(1)
+                process_commands(command_queue, commands)
+        except KeyboardInterrupt:
+            LOG.info("WSPR monitoring interrupted by user")
+        finally:
+            capture.stop()
+            stop_event.set()
+            if kb_thread and kb_thread.is_alive():
+                kb_thread.join(timeout=1)
 
     if capture.unexpected_stop:
         LOG.error(

@@ -132,7 +132,7 @@ It asks for:
 - APRS-IS server and port
 - Station latitude/longitude and beacon comment (optional)
 - Direwolf KISS host/port
-- WSPR reporter grid, power, and uploader switch, but only if a system keyring is available or WSPR is already enabled in the configuration; otherwise add them [by hand](#wspr-uploader-configuration)
+- WSPR reporter grid, power, and uploader switch, but only if the configuration already has WSPR settings; add them [by hand](#wspr-uploader-configuration) the first time
 
 The wizard writes `config.toml` to `~/.config/neo-rx/` (override via `NEO_RX_CONFIG_PATH`) and can render `direwolf.conf` plus run a quick hardware validation. Running it again keeps the settings it does not ask about. `--reset` deletes the existing configuration and starts over.
 

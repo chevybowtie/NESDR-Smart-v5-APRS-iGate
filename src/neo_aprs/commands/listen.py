@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 import math
 import os
-import signal
 import struct
 import subprocess
 import tempfile
@@ -15,12 +14,12 @@ import wave
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from argparse import Namespace
-from contextlib import contextmanager
 from pathlib import Path
 from queue import Empty, Queue
-from typing import Iterator, Optional, overload
+from typing import Optional, overload
 
 from neo_core import config as config_module
+from neo_core.signals import shutdown_signals
 from neo_core.term import start_keyboard_listener, process_commands
 from neo_aprs.aprs.ax25 import AX25DecodeError, kiss_payload_to_tnc2  # type: ignore[import]
 from neo_aprs.aprs.aprsis_client import (  # type: ignore[import]
@@ -172,7 +171,7 @@ def _listen(args: Namespace, runtime_dir: Path) -> int:
         command_queue, config_module.get_logs_dir("aprs") / "neo-rx.log", stop_event
     )
 
-    with _shutdown_signals(stop_event):
+    with shutdown_signals(stop_event):
         if not pipeline.start_audio():
             return 1
         if not pipeline.connect_kiss():
@@ -754,27 +753,6 @@ class _Operator:
         """Report any audio error and act on pending key presses."""
         _report_audio_error(audio_errors)
         _handle_keyboard_commands(self.commands, self.summary_log_path, self.stop_event)
-
-
-@contextmanager
-def _shutdown_signals(stop_event: threading.Event) -> Iterator[None]:
-    """Turn SIGINT and SIGTERM into ``KeyboardInterrupt`` while active."""
-    previous = {
-        signal.SIGINT: signal.getsignal(signal.SIGINT),
-        signal.SIGTERM: signal.getsignal(signal.SIGTERM),
-    }
-
-    def _handle_shutdown(signum, frame):  # type: ignore[no-untyped-def]
-        stop_event.set()
-        raise KeyboardInterrupt
-
-    for sig in previous:
-        signal.signal(sig, _handle_shutdown)
-    try:
-        yield
-    finally:
-        for sig, handler in previous.items():
-            signal.signal(sig, handler)
 
 
 def _receive_frames(

@@ -16,6 +16,10 @@ except ImportError:
     __version__ = "0.2.2"
 
 
+_LOGIN_REFUSED = frozenset({"unverified", "invalid", "reject", "rejected", "bad"})
+_LOGIN_ACCEPTED = frozenset({"verified", "ok"})
+
+
 class APRSISClientError(RuntimeError):
     pass
 
@@ -233,12 +237,13 @@ class APRSISClient:
                 raise APRSISClientError("APRS-IS server closed connection during login")
             decoded = line.decode("utf-8", errors="replace").strip().lower()
             if decoded.startswith("# logresp"):
-                if any(
-                    term in decoded
-                    for term in ("unverified", "invalid", "reject", "bad")
-                ):
+                # "# logresp CALL STATUS, server NAME": judge only the status,
+                # so that neither the callsign nor the server name can match.
+                status = decoded.partition(", server")[0].split()[3:]
+                words = {word.strip(",.;:") for word in status}
+                if words & _LOGIN_REFUSED:
                     raise APRSISClientError(f"APRS-IS login failed: {decoded}")
-                if "verified" in decoded or " ok" in decoded:
+                if words & _LOGIN_ACCEPTED:
                     return
         raise APRSISClientError("APRS-IS login response not received")
 

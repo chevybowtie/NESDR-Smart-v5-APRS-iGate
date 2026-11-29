@@ -15,6 +15,7 @@ All notable changes to this project will be documented in this file.
 - Detection of stalled APRS-IS connections: after 90 seconds without server data the connection is aborted, discarding undelivered data, and reopened.
 
 ### Changed
+- `aprs setup` asks the WSPR questions only when the configuration already has WSPR settings, no longer whenever a system keyring is available.
 - With `--json`, log messages go to standard error, so standard output holds only the JSON document.
 - With both a custom data directory and an instance ID, log files go to `<data-dir>/instances/<id>/logs/<mode>/` like other instance data.
 - The installer asks one question about radio tools (`rtl-sdr`, `direwolf`) instead of asking about extras, and only offers system packages that are missing. All questions default to no.
@@ -29,6 +30,12 @@ All notable changes to this project will be documented in this file.
 - ADS-B MQTT messages and the aircraft log include an `on_ground` field.
 
 ### Fixed
+- ADS-B and WSPR listeners shut down cleanly on `kill` or `systemctl stop`, restoring the terminal.
+- MQTT messages that the client library reports as unsent are queued, or kept in the queue, instead of being lost.
+- KISS frames are read with the port and command in the correct halves of the type byte; unknown commands no longer crash the listener, and repeated frame delimiters no longer drop a frame.
+- APRS-IS login no longer fails because a server name or callsign contains a word such as "bad".
+- Pressing `s` twice quickly in `adsb listen` no longer leaves logging stuck at warning level.
+- The Direwolf template no longer contains the `KISSMASK` line that Direwolf rejects. Existing `direwolf.conf` files keep it; it is harmless and can be deleted.
 - `make release` builds all six packages into `dist/`, so it lists and uploads all of them instead of only the metapackage.
 - The ADS-B listener no longer creates a log file that is never rotated, or logs each line twice with a relative data directory.
 - ADS-B diagnostics honours `--no-color` and `NO_COLOR`, and does not colour output that is not a terminal.

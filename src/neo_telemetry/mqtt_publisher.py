@@ -92,10 +92,20 @@ class MqttPublisher:
             return
 
         try:
-            self._client.publish(topic, body)
+            if self._send(topic, body):
+                return
+            LOG.warning("MQTT client did not send the message; buffering it")
         except Exception:
             LOG.exception("Publish failed; buffering message")
-            self._enqueue_message(topic, body)
+        self._enqueue_message(topic, body)
+
+    def _send(self, topic: str, body: str) -> bool:
+        """Hand a message to paho; return False if it reports a failure.
+
+        Messages are sent without acknowledgment (QoS 0), so ``True`` means
+        paho accepted the message, not that the broker has received it.
+        """
+        return self._client.publish(topic, body).rc == mqtt.MQTT_ERR_SUCCESS
 
     def close(self) -> None:
         try:
@@ -195,7 +205,15 @@ class MqttPublisher:
                         LOG.warning("Discarding queued message with no topic: %s", p)
                         self._queue.remove(p)
                         continue
-                    self._client.publish(topic, body)
+                    if not self._send(topic, body):
+                        # The connection is unusable; try again on the next one.
+                        LOG.warning(
+                            "MQTT client did not send %s; keeping the rest of "
+                            "the queue",
+                            p,
+                        )
+                        failed.extend(files[files.index(p) :])
+                        break
                     # remove on success
                     self._queue.remove(p)
                 except Exception:
