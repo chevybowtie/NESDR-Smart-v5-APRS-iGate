@@ -42,6 +42,7 @@ All notable changes to this project will be documented in this file.
 - ADS-B MQTT messages and the aircraft log include an `on_ground` field.
 
 ### Fixed
+- Running the test suite no longer writes into your own `neo-rx` log files.
 - `--kiss-host` and `--kiss-port` override the configured KISS address in `aprs listen` and `aprs diagnostics`.
 - `wspr listen --band` with an unknown band is an error instead of silently monitoring 20m.
 - `adsb listen --json-path` and `adsb diagnostics --json-path` use only the named file, instead of silently reading another decoder's file when it is missing. Without the option, `adsb listen` auto-detects the file, preferring `readsb`'s.
