@@ -37,7 +37,7 @@ mypy:
 
 build:
 	@echo "Building all packages..."
-	@rm -rf dist build src/*/*.egg-info *.egg-info
+	@rm -rf dist build src/*/*.egg-info *.egg-info src/*/dist
 	@$(VENV_DIR)/bin/pip install --upgrade build
 	@for pkg in $(PACKAGES); do \
 		if [ "$$pkg" = "neo_rx" ]; then \
@@ -51,7 +51,7 @@ build:
 	@echo "✓ Build complete: wheels are in dist/ and src/*/dist/"
 
 clean:
-	rm -rf dist build src/*/*.egg-info *.egg-info
+	rm -rf dist build src/*/*.egg-info *.egg-info src/*/dist
 	rm -rf .pytest_cache src/*/.pytest_cache tests/.pytest_cache
 	rm -rf .venv-check
 	find . -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
