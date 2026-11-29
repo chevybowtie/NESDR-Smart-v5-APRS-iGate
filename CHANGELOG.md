@@ -15,6 +15,8 @@ All notable changes to this project will be documented in this file.
 - Detection of stalled APRS-IS connections: after 90 seconds without server data the connection is aborted, discarding undelivered data, and reopened.
 
 ### Changed
+- With `--json`, log messages go to standard error, so standard output holds only the JSON document.
+- With both a custom data directory and an instance ID, log files go to `<data-dir>/instances/<id>/logs/<mode>/` like other instance data.
 - The installer asks one question about radio tools (`rtl-sdr`, `direwolf`) instead of asking about extras, and only offers system packages that are missing. All questions default to no.
 - `uninstall.sh` accepts `--target-dir`, `--purge`, and `--dry-run`, and asks before deleting logs and recorded data.
 - Internal: the largest functions (APRS, ADS-B and WSPR capture loops, ADS-B setup, and the command line) were split into smaller ones, with no intended change in behaviour.
@@ -27,6 +29,9 @@ All notable changes to this project will be documented in this file.
 - ADS-B MQTT messages and the aircraft log include an `on_ground` field.
 
 ### Fixed
+- `make release` builds all six packages into `dist/`, so it lists and uploads all of them instead of only the metapackage.
+- The ADS-B listener no longer creates a log file that is never rotated, or logs each line twice with a relative data directory.
+- ADS-B diagnostics honours `--no-color` and `NO_COLOR`, and does not colour output that is not a terminal.
 - `make build` stops when any package fails to build, and no longer reports "Built 0 wheels" on success.
 - Documentation: local wheel installation commands, and log rotation (`neo-rx` rotates its own logs; only `direwolf.log` needs `logrotate`).
 - Installer: prompts work when piped from `curl`; `--yes` no longer tries to add the user to the `sudo` group; target directories containing spaces work; reinstalling no longer leaves deleted files behind; `--dry-run` changes nothing; Python older than 3.11 is rejected; the final instructions show the correct log path.

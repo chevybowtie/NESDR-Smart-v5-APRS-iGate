@@ -10,6 +10,7 @@ import logging
 from argparse import Namespace
 
 from neo_adsb.adsb.diagnostics import run_diagnostics
+from neo_core.term import supports_color
 
 LOG = logging.getLogger(__name__)
 
@@ -20,6 +21,8 @@ def run_diagnostics_cmd(args: Namespace) -> int:
     check_adsbexchange = not getattr(args, "no_adsbexchange", False)
     output_json = getattr(args, "json", False)
     verbose = getattr(args, "verbose", False)
+    # Off for --no-color, NO_COLOR, and output that is not a terminal.
+    color = not getattr(args, "no_color", False) and supports_color()
 
     LOG.info("Running ADS-B diagnostics...")
 
@@ -36,11 +39,12 @@ def run_diagnostics_cmd(args: Namespace) -> int:
     print("\nADS-B Diagnostics Report")
     print("=" * 60)
     print(f"Timestamp: {report.timestamp.strftime('%Y-%m-%d %H:%M:%S UTC')}")
-    print(f"Status: {_colorize_status(report.to_dict()['status'])}")
+    status = report.to_dict()["status"]
+    print(f"Status: {_colorize_status(status, enabled=color)}")
     print("-" * 60)
 
     for check in report.checks:
-        status_str = _colorize_status(check.status)
+        status_str = _colorize_status(check.status, enabled=color)
         print(f"\n{check.name}: {status_str}")
         print(f"  {check.message}")
 
@@ -74,8 +78,10 @@ def run_diagnostics_cmd(args: Namespace) -> int:
     return 0 if report.ok else 1
 
 
-def _colorize_status(status: str) -> str:
-    """Add ANSI color codes to status string."""
+def _colorize_status(status: str, *, enabled: bool) -> str:
+    """Return the status, wrapped in ANSI color codes if ``enabled``."""
+    if not enabled:
+        return status
     colors = {
         "OK": "\033[32m",  # Green
         "WARNING": "\033[33m",  # Yellow

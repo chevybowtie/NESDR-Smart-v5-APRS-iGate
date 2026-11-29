@@ -15,12 +15,18 @@ from __future__ import annotations
 import logging
 import logging.handlers
 import os
+import time
 from pathlib import Path
 
 DEFAULT_RETENTION_WEEKS = 12
 
+# Overrides how many weeks of `neo-rx.log` are kept. See HARDENING.md item 7.
+LOG_RETENTION_ENV_VAR = "NEO_RX_LOG_RETENTION_WEEKS"
 
-def resolve_retention_weeks(env_var: str, default: int = DEFAULT_RETENTION_WEEKS) -> int:
+
+def resolve_retention_weeks(
+    env_var: str, default: int = DEFAULT_RETENTION_WEEKS
+) -> int:
     """Return the retention period, in weeks, configured via `env_var`.
 
     Falls back to `default` if the variable is unset, empty, or not a
@@ -56,6 +62,21 @@ def build_weekly_rotating_handler(
         utc=True,
         delay=delay,
     )
+
+
+def build_log_file_handler(path: Path) -> logging.handlers.TimedRotatingFileHandler:
+    """Build the handler for a `neo-rx.log` file: rotating, with UTC timestamps."""
+    handler = build_weekly_rotating_handler(
+        path,
+        retention_weeks=resolve_retention_weeks(LOG_RETENTION_ENV_VAR),
+        delay=False,
+    )
+    formatter = logging.Formatter(
+        "%(asctime)sZ %(message)s", datefmt="%Y-%m-%dT%H:%M:%S"
+    )
+    formatter.converter = time.gmtime
+    handler.setFormatter(formatter)
+    return handler
 
 
 class RotatingJsonlWriter:

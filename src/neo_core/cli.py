@@ -3,15 +3,11 @@ import importlib
 import logging
 import os
 import sys
-import time
-from pathlib import Path
-from typing import Callable
+from typing import Callable, TextIO
 
-from neo_core.rotation import build_weekly_rotating_handler, resolve_retention_weeks
+from neo_core.rotation import LOG_RETENTION_ENV_VAR, build_log_file_handler
 
-# `neo-rx.log` rotates weekly; override the retention window (in weeks) via
-# this environment variable. See HARDENING.md item 7.
-LOG_RETENTION_ENV_VAR = "NEO_RX_LOG_RETENTION_WEEKS"
+__all__ = ["LOG_RETENTION_ENV_VAR", "build_parser", "main"]
 
 WSPR_EXPERIMENTAL_WARNING = (
     "WARNING: WSPR mode is experimental and does not currently work end to end. "
@@ -251,6 +247,20 @@ _COMMANDS: dict[tuple[str, str], tuple[str, str]] = {
 }
 
 
+# Commands that print a JSON document on stdout when given --json.
+_JSON_COMMANDS = {
+    ("aprs", "diagnostics"),
+    ("wspr", "setup"),
+    ("wspr", "scan"),
+    ("wspr", "upload"),
+    ("wspr", "diagnostics"),
+    ("adsb", "diagnostics"),
+    ("aprs", "find-devices"),
+    ("wspr", "find-devices"),
+    ("adsb", "find-devices"),
+}
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run the ``neo-rx`` command line and return its exit status."""
     parser = build_parser()
@@ -258,7 +268,13 @@ def main(argv: list[str] | None = None) -> int:
 
     _apply_path_overrides(args)
     # Ensure logging is configured before delegating to subcommands
-    _configure_logging(getattr(args, "log_level", None), getattr(args, "mode", None))
+    json_output = args.json and (args.mode, args.verb) in _JSON_COMMANDS
+    _configure_logging(
+        args.log_level,
+        args.mode,
+        # Keep stdout for the JSON document alone.
+        console=sys.stderr if json_output else None,
+    )
 
     if args.mode == "wspr" and args.verb != "find-devices":
         # On stderr, so that --json output on stdout is unaffected.
@@ -311,35 +327,22 @@ def _resolve_log_level(candidate: str | None) -> int:
 
 def _build_file_handler(mode: str | None) -> logging.Handler:
     """Create the weekly rotating log file handler for a mode."""
-    # Create mode-specific logs directory (aprs/wspr/adsb)
-    base = os.getenv("NEO_RX_DATA_DIR")
-    if base:
-        base_path = Path(base)
-    else:
-        from neo_core import config as config_module
+    from neo_core import config as config_module
 
-        base_path = config_module.get_data_dir()
     subdir = (mode or "aprs").strip().lower()
     if subdir not in {"aprs", "wspr", "adsb"}:
         subdir = "aprs"
-    log_dir = base_path / "logs" / subdir
+    # The same resolution as everywhere else, including instance namespacing.
+    log_dir = config_module.get_logs_dir(subdir)
     log_dir.mkdir(parents=True, exist_ok=True)
-    handler = build_weekly_rotating_handler(
-        log_dir / "neo-rx.log",
-        retention_weeks=resolve_retention_weeks(LOG_RETENTION_ENV_VAR),
-        delay=False,
-    )
-    formatter = logging.Formatter(
-        "%(asctime)sZ %(message)s", datefmt="%Y-%m-%dT%H:%M:%S"
-    )
-    formatter.converter = time.gmtime
-    handler.setFormatter(formatter)
-    return handler
+    return build_log_file_handler(log_dir / "neo-rx.log")
 
 
-def _configure_logging(level_name: str | None, mode: str | None) -> None:
-    """Log to stdout and, where possible, to the mode's log file."""
-    stream_handler = logging.StreamHandler(sys.stdout)
+def _configure_logging(
+    level_name: str | None, mode: str | None, *, console: TextIO | None = None
+) -> None:
+    """Log to the console (stdout by default) and to the mode's log file."""
+    stream_handler = logging.StreamHandler(console or sys.stdout)
     stream_handler.setFormatter(logging.Formatter("%(message)s"))
     handlers: list[logging.Handler] = [stream_handler]
     try:

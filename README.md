@@ -181,27 +181,26 @@ neo-rx wspr diagnostics
 neo-rx adsb diagnostics --verbose
 ```
 
-Add `--json` for machine-readable output. WSPR and ADS-B also print log lines
-before the JSON; add `--log-level warning` to get JSON only:
+Add `--json` for machine-readable output. Standard output then carries only the
+JSON document; log messages go to standard error:
 
 ```bash
-neo-rx adsb diagnostics --json --log-level warning
+neo-rx adsb diagnostics --json
 ```
 
 ADS-B diagnostics also checks `/etc/default/readsb`, warning about index-based device addressing and automatic gain.
 
 ### Colorized output
 
-APRS diagnostics colors its status labels when writing to a terminal. Turn color
-off with `--no-color` or the `NO_COLOR` environment variable:
+APRS and ADS-B diagnostics color their status labels when writing to a terminal.
+Turn color off with `--no-color` or the `NO_COLOR` environment variable:
 
 ```bash
 neo-rx aprs diagnostics --verbose --no-color
 NO_COLOR=1 neo-rx aprs diagnostics --verbose
 ```
 
-ADS-B diagnostics always colors its text output and ignores both settings. JSON
-output never contains color codes.
+JSON output never contains color codes.
 
 ## 6. Start listening
 
@@ -549,7 +548,7 @@ Each instance has its own directories:
 - APRS: `~/.local/share/neo-rx/instances/aprs-east/logs/aprs/` (logs)
 - ADS-B: `~/.local/share/neo-rx/instances/adsb-local/adsb/` (data), `~/.local/share/neo-rx/instances/adsb-local/logs/adsb/` (logs)
 
-If `--data-dir` or `NEO_RX_DATA_DIR` is also set, the main `neo-rx.log` goes to `<data-dir>/logs/<mode>/` without the instance subdirectory. An existing `NEO_RX_INSTANCE_ID` or `NEO_RX_DATA_DIR` environment variable takes precedence over the matching option.
+With `--data-dir` or `NEO_RX_DATA_DIR`, the same `instances/<id>/` layout is used beneath that directory. An existing `NEO_RX_INSTANCE_ID` or `NEO_RX_DATA_DIR` environment variable takes precedence over the matching option.
 
 ## Troubleshooting
 

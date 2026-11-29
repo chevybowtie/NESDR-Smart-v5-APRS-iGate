@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 import shutil
 import subprocess
+import sys
 from argparse import Namespace
 
 LOG = logging.getLogger(__name__)
@@ -16,10 +17,15 @@ LOG = logging.getLogger(__name__)
 def run_find_devices_cmd(args: Namespace) -> int:
     """Find and list connected RTL-SDR devices."""
     output_json = getattr(args, "json", False)
+    # With --json, stdout carries only the JSON document.
+    errors = sys.stderr if output_json else sys.stdout
     
     rtl_test = shutil.which("rtl_test")
     if not rtl_test:
-        print("Error: rtl_test not found. Install rtl-sdr: sudo apt install rtl-sdr")
+        print(
+            "Error: rtl_test not found. Install rtl-sdr: sudo apt install rtl-sdr",
+            file=errors,
+        )
         return 1
 
     try:
@@ -82,8 +88,8 @@ def run_find_devices_cmd(args: Namespace) -> int:
         return 0
 
     except subprocess.TimeoutExpired:
-        print("Error: rtl_test timed out (device may be in use)")
+        print("Error: rtl_test timed out (device may be in use)", file=errors)
         return 1
     except subprocess.SubprocessError as exc:
-        print(f"Error running rtl_test: {exc}")
+        print(f"Error running rtl_test: {exc}", file=errors)
         return 1

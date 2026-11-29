@@ -161,8 +161,6 @@ Config:
 
 A file is rotated when a running process first writes to it after the rollover time. Do not add `logrotate` rules for these files.
 
-One exception: when `adsb listen` is given both `--data-dir` (or `NEO_RX_DATA_DIR`) and an instance ID, it also writes `instances/<id>/logs/adsb/neo-rx.log`, which is not rotated.
-
 ### Direwolf log
 
 `scripts/run_direwolf.sh` appends to `logs/direwolf.log`, which nothing rotates. (`neo-rx aprs listen` does not write this file.) If you use the script, a `logrotate` rule keeps it to four weeks. Save this as `~/.config/neo-rx/logrotate.conf`:

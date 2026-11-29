@@ -102,7 +102,7 @@ This will:
 - Commit: `"Release 0.2.9"`
 - Build wheels and source distributions for all six packages
 - Create six annotated git tags: `neo-core-v0.2.9`, `neo-aprs-v0.2.9`, `neo-wspr-v0.2.9`, `neo-adsb-v0.2.9`, `neo-telemetry-v0.2.9`, `neo-rx-v0.2.9`
-- Output artifacts to `dist/` and `src/*/dist/`
+- Output the artifacts of all six packages to `dist/`
 
 **Note**: Tags are created locally only. Push them in the next step.
 

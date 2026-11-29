@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from neo_core import config as config_module
+from neo_core.rotation import build_log_file_handler
 from neo_core.term import start_keyboard_listener, process_commands
 
 LOG = logging.getLogger(__name__)
@@ -114,20 +115,15 @@ def _ensure_file_logging() -> None:
         log_dir.mkdir(parents=True, exist_ok=True)
         log_file = log_dir / "neo-rx.log"
         handlers = list(logging.getLogger().handlers) + list(LOG.handlers)
-        # If any FileHandler already targets our adsb log file, keep it
+        # If any FileHandler already targets our adsb log file, keep it.
+        # Handlers record absolute paths, and the data directory may be relative.
         if any(
             isinstance(handler, logging.FileHandler)
-            and getattr(handler, "baseFilename", None) == str(log_file)
+            and handler.baseFilename == os.path.abspath(log_file)
             for handler in handlers
         ):
             return
-        file_handler = logging.FileHandler(log_file, encoding="utf-8")
-        formatter = logging.Formatter(
-            "%(asctime)sZ %(message)s", datefmt="%Y-%m-%dT%H:%M:%S"
-        )
-        formatter.converter = time.gmtime
-        file_handler.setFormatter(formatter)
-        logging.getLogger().addHandler(file_handler)
+        logging.getLogger().addHandler(build_log_file_handler(log_file))
     except Exception:
         # Continue without file logging if setup fails
         pass
