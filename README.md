@@ -6,9 +6,9 @@ Features:
 
 - **APRS iGate**: Receive-only APRS with APRS-IS uplink, using Direwolf as the modem
 - **WSPR monitoring (experimental, not yet working)**: Multi-band propagation tracking with WSPRnet integration; see [known problems](docs/wspr.md#known-problems)
-- **ADS-B monitoring**: Aircraft tracking with optional ADS-B Exchange reporting
-- **Concurrent operation**: Run APRS, WSPR, and ADS-B simultaneously on different SDRs
-- **Per-instance isolation**: Independent data/log directories via `--instance-id`
+- **ADS-B monitoring**: Aircraft tracking from `readsb`/`dump1090`, with status checks for the ADS-B Exchange feeder
+- **Concurrent operation**: Run ADS-B alongside another mode on separate SDRs (see [limitations](#concurrent-operation))
+- **Per-instance separation**: Separate data and log directories via `--instance-id`
 - **Multi-package architecture**: Modular design with separate packages for core, telemetry, APRS, WSPR, and ADS-B functionality
 
 ## Prerequisites
@@ -17,8 +17,6 @@ Features:
 - NESDR Smart v5 (or compatible RTL-SDR)
 - Direwolf packet modem installed and on `PATH`
   - `rtl_fm`, `rtl_test`, and `direwolf` binaries must be callable
-- (Optional) `sox` for Direwolf audio tooling (installed automatically with the `direwolf` extra)
-- (Optional) WSPR decoding, experimental (bundled with the `wspr` extra)
 
 On Debian- or Ubuntu-based systems you can install the radio tools and Direwolf with:
 
@@ -26,18 +24,12 @@ On Debian- or Ubuntu-based systems you can install the radio tools and Direwolf 
 sudo apt install rtl-sdr direwolf python3-venv
 ```
 
-Add `sox` if you want the optional audio helpers:
-
-```bash
-sudo apt install sox
-```
-
 ### WSPR Support (experimental)
 
 > **WSPR mode does not currently work end to end.** See
 > [known problems](docs/wspr.md#known-problems) before using it.
 
-The package includes a `wsprd` binary (from WSJT-X) built for x86-64.
+WSPR support is installed with `neo-rx`. It includes a `wsprd` binary (from WSJT-X) built for x86-64.
 
 ## Quick install (recommended)
 
@@ -46,13 +38,17 @@ downloads a release archive, creates a virtualenv, and installs the package with
 your selected extras:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/chevybowtie/NESDR-Smart-v5-APRS-iGate/HEAD/install.sh | bash
+curl -fsSL -o install.sh https://raw.githubusercontent.com/chevybowtie/NESDR-Smart-v5-APRS-iGate/HEAD/install.sh
+bash install.sh
 ```
 
-Add `--dry-run` to preview the steps, or `--target-dir PATH` to install somewhere
-other than the default `~/.local/share/neo-rx`. See [docs/INSTALL.md](docs/INSTALL.md)
-for the full walkthrough, including the systemd unit template and manual apt
-package list.
+Download the script before running it: it asks questions, and piping it straight
+into `bash` lets those prompts consume parts of the script itself.
+
+Run `bash install.sh --dry-run` to preview the steps, or add `--target-dir PATH`
+to install somewhere other than the default `~/.local/share/neo-rx`. See
+[docs/INSTALL.md](docs/INSTALL.md) for the full walkthrough, including the
+systemd unit template and manual apt package list.
 
 The rest of this section covers installing from a local clone instead, which is
 useful for development or if you want to build your own wheels.
@@ -73,15 +69,21 @@ python -m pip install --upgrade pip
 ### Build and install local wheels
 
 There is no PyPI package, so `pip install neo-rx` will fail. Build wheels for all
-packages and install the metapackage from `dist/`:
+packages, then install the metapackage, telling `pip` where the other wheels are:
 
 ```bash
 make build
-pip install dist/neo_rx-*.whl
+pip install dist/neo_rx-*.whl \
+  --find-links src/neo_core/dist \
+  --find-links src/neo_telemetry/dist \
+  --find-links src/neo_aprs/dist \
+  --find-links src/neo_wspr/dist \
+  --find-links src/neo_adsb/dist
 ```
 
-`make build` also produces `neo_core`, `neo_telemetry`, `neo_aprs`, `neo_wspr`, and
-`neo_adsb` wheels in `dist/` if you only need specific functionality.
+`make build` uses the `.venv` created in step 1. It writes the `neo_rx` wheel to
+`dist/` and each of the `neo_core`, `neo_telemetry`, `neo_aprs`, `neo_wspr`, and
+`neo_adsb` wheels to its own `src/<package>/dist/`.
 
 ### For developers (editable install from source)
 
@@ -109,35 +111,39 @@ make setup
 
 ### Optional extras
 
-- `direwolf`: Adds `sox` for Direwolf audio helpers (APRS only)
-- `adsb`: ADS-B aircraft tracking with ADS-B Exchange integration
+All five sub-packages are required dependencies of `neo-rx`, so no extra is
+needed to get APRS, WSPR, or ADS-B support.
+
 - `dev`: Formatting, linting, and test tooling
-- `all`: All optional dependencies for full functionality
+- `direwolf`: Adds the Python `sox` package, which `neo-rx` does not currently use. It does not install Direwolf or the SoX program.
+- `adsb`: Adds nothing beyond the required dependencies
+- `all`: The same as `direwolf`
 
 ## 3. Run the interactive setup
 
-Launch the onboarding wizard to capture station details and render the initial configuration:
+Run the APRS wizard to capture station details and create the configuration:
 
 ```bash
-# APRS setup
 neo-rx aprs setup
+```
 
-# WSPR setup (if you need WSPR-specific configuration)
-neo-rx wspr setup
+It asks for:
 
-# ADS-B setup (if you need ADS-B-specific configuration)
+- Callsign-SSID and APRS-IS passcode (optionally stored in the system keyring)
+- APRS-IS server and port
+- Station latitude/longitude and beacon comment (optional)
+- Direwolf KISS host/port
+- WSPR reporter grid, power, and uploader switch, but only if a system keyring is available or WSPR is already enabled in the configuration; otherwise add them [by hand](#wspr-uploader-configuration)
+
+The wizard writes `config.toml` to `~/.config/neo-rx/` (override via `NEO_RX_CONFIG_PATH`) and can render `direwolf.conf` plus run a quick hardware validation. Running it again keeps the settings it does not ask about. `--reset` deletes the existing configuration and starts over.
+
+ADS-B has a separate command that checks for the ADS-B Exchange feeder and prints guidance. It does not save any settings:
+
+```bash
 neo-rx adsb setup
 ```
 
-During setup you will be asked for:
-
-- Callsign-SSID and APRS-IS passcode (optionally stored in the system keyring)
-- APRS-IS server endpoint
-- Station latitude/longitude (optional but recommended)
-- Direwolf KISS host/port
-- WSPR reporter grid and power (for WSPR mode)
-
-The wizard writes `config.toml` to `~/.config/neo-rx/` (override via `NEO_RX_CONFIG_PATH`) and can render `direwolf.conf` plus run a quick hardware validation. Re-run with `--reset` to overwrite an existing config.
+There is no WSPR setup wizard; `neo-rx wspr setup` runs the WSPR diagnostics.
 
 ### Which configuration is used
 
@@ -159,7 +165,7 @@ neo-rx adsb find-devices
 # or: neo-rx aprs find-devices, neo-rx wspr find-devices
 ```
 
-The output shows your device's serial number (e.g., `67411606`), which you'll use to configure your mode-specific settings. This ensures robust device addressing across thermal events and USB re-enumeration.
+The output shows each device's serial number (e.g., `67411606`). Use it in your ADS-B decoder's configuration (for `readsb`, `--device=<serial>`) so the decoder keeps the same dongle after USB re-enumeration. `neo-rx` itself cannot select a device by serial: APRS uses device index 0 and WSPR opens the first device. The command needs `rtl_test`.
 
 ## 5. Verify the environment (optional)
 
@@ -169,43 +175,34 @@ Use diagnostics to confirm software, SDR, and network reachability:
 # APRS diagnostics
 neo-rx aprs diagnostics --verbose
 
-# WSPR diagnostics
-neo-rx wspr diagnostics --verbose
+# WSPR diagnostics (experimental)
+neo-rx wspr diagnostics
 
 # ADS-B diagnostics
 neo-rx adsb diagnostics --verbose
 ```
 
-Add `--json` for machine-readable output.
+Add `--json` for machine-readable output. WSPR and ADS-B also print log lines
+before the JSON; add `--log-level warning` to get JSON only:
 
-Diagnostics also validates your configuration (e.g., checking that you're using device serial number addressing instead of index-based, and fixed gain instead of auto-gain to prevent thermal issues).
+```bash
+neo-rx adsb diagnostics --json --log-level warning
+```
+
+ADS-B diagnostics also checks `/etc/default/readsb`, warning about index-based device addressing and automatic gain.
 
 ### Colorized output
 
-The textual diagnostics output can optionally be colorized for interactive
-terminals so status tokens (OK / WARNING / ERROR) are easier to scan:
-
-- `--color` forces colorized output (even when stdout is not a TTY)
-- `--no-color` disables colorized output
-- The runtime also respects the `NO_COLOR` environment variable as a conventional opt-out.
-
-Examples:
+APRS diagnostics colors its status labels when writing to a terminal. Turn color
+off with `--no-color` or the `NO_COLOR` environment variable:
 
 ```bash
-# Force colorized output
-neo-rx aprs diagnostics --verbose --color
-
-# Disable colors explicitly
-neo-rx wspr diagnostics --verbose --no-color
-
-# Disable colors via environment variable
+neo-rx aprs diagnostics --verbose --no-color
 NO_COLOR=1 neo-rx aprs diagnostics --verbose
 ```
 
-Notes:
-
-- JSON output produced with `--json` is always plain and machine-readable (no ANSI color codes are injected).
-- When colors are enabled the status labels in the human-readable report are marked with ANSI color sequences; these may be visible when capturing logs to files, so prefer `--json` for automated tooling or CI.
+ADS-B diagnostics always colors its text output and ignores both settings. JSON
+output never contains color codes.
 
 ## 6. Start listening
 
@@ -248,12 +245,12 @@ that run. The saved value defaults to 144.390 MHz and can be changed in
 Useful flags:
 
 - `--no-aprsis` to operate receive-only without APRS-IS uplink
-- `--once` to process a single frame batch (helpful for smoke tests)
+- `--once` to exit after processing one frame (helpful for smoke tests)
 - `--frequency-hz HZ` to override the SDR center frequency for one run
 - `--config PATH` to point at an alternate configuration file
-- `--instance-id NAME` to isolate data/logs for concurrent runs
-- `--device-id SERIAL` to select a specific RTL-SDR device
-- `--log-level {debug,info,warning,error}` to control console output verbosity
+- `--verbose` to show Direwolf output and audio levels
+- `--instance-id NAME` to keep this run's data and logs separate
+- `--log-level {debug,info,warning,error}` to control how much is logged
 - `--help` to display the complete command help
 
 Inspect the available options with:
@@ -269,12 +266,15 @@ By default, the listener runs at `INFO` log level, which displays:
 - Startup messages (version, callsign, server connection)
 - Each received frame with port and TNC2 packet preview
 - APRS-IS connection status and errors
-- Periodic statistics (every 60 seconds)
+- Running totals, logged with the first frame received after each 60-second interval
 - Interactive prompts (press `s` for 24-hour summary, `q` to quit)
 
 All console output is simultaneously written to `~/.local/share/neo-rx/logs/aprs/neo-rx.log` (or `~/.local/share/neo-rx/instances/<id>/logs/aprs/neo-rx.log` when using `--instance-id`) with ISO 8601 timestamps.
 
-To reduce console noise while keeping file logs intact, use `--log-level warning` or `--log-level error`. To see detailed debug information (useful for troubleshooting), use `--log-level debug`.
+The log level applies to the console and the file alike: `--log-level warning`
+or `--log-level error` removes informational messages from both. Use
+`--log-level debug` for troubleshooting. Log files rotate weekly and are kept for
+12 weeks (set `NEO_RX_LOG_RETENTION_WEEKS` to change this).
 
 You can also set the log level via the `NEO_RX_LOG_LEVEL` environment variable:
 
@@ -288,7 +288,7 @@ NEO_RX_LOG_LEVEL=debug neo-rx aprs listen
 > turned into spots, and `scan` and `upload` do not work. The description below
 > is the intended behaviour. See [known problems](docs/wspr.md#known-problems).
 
-If you installed WSPR support, the monitor is started with:
+The monitor is started with:
 
 ```bash
 neo-rx wspr listen
@@ -318,7 +318,7 @@ neo-rx wspr calibrate [--samples path/to/wspr_spots.jsonl]
 neo-rx wspr upload [--json]
 
 # WSPR diagnostics (upconverter detection)
-neo-rx wspr diagnostics [--band 20m]
+neo-rx wspr diagnostics
 ```
 
 Useful flags:
@@ -337,30 +337,30 @@ The uploader reuses the main `config.toml`. Add the following keys under the `[w
 [wspr]
 grid = "EM12ab"          # Maidenhead grid (6 characters recommended)
 power_dbm = 37            # Reported transmit power in dBm (37 ≈ 5 W)
-uploader_enabled = false  # Flip to true to allow `neo-rx wspr --upload`
+uploader_enabled = false  # Flip to true to allow `neo-rx wspr upload`
 ```
 
 - `grid` is required by WSPRnet. You can enter it manually or derive it from your lat/long via any Maidenhead converter.
 - `power_dbm` defaults to 37 if omitted. Set it to the nearest whole-dBm value for your transmit chain.
-- `uploader_enabled` is a safety gate: once the uploader logic is wired up, this flag must be `true` before the CLI contacts WSPRnet. Keep it `false` while you verify credentials and networking.
+- `uploader_enabled` is a safety gate: it must be `true` before the CLI queues spots or contacts WSPRnet.
 
-These fields complement existing options such as `wspr_enabled`, `wspr_auto_upload`, and `wspr_bands_hz`.
+The `[wspr]` table also accepts `bands_hz` and `capture_duration_s`. The `enabled` and `auto_upload` keys do not start or upload anything.
 
-When `uploader_enabled = true`, `neo-rx wspr` will also start writing an enriched upload queue to `~/.local/share/neo-rx/wspr/wspr_upload_queue.jsonl`. Each record now captures the tuned band (`dial_freq_hz`), the aligned 2-minute slot start, and your reporter metadata (`callsign`, `grid`, `power_dbm`) so subsequent `neo-rx wspr --upload` runs have everything needed to talk to WSPRnet.
+When `uploader_enabled = true`, `neo-rx wspr listen` also writes an upload queue to `wspr/runs/<label>/wspr_upload_queue.jsonl` under the data directory. Each record holds the tuned band (`dial_freq_hz`), the 2-minute slot start, and your reporter callsign, grid, and power. `neo-rx wspr upload` currently reads `wspr/wspr_upload_queue.jsonl` instead, so it does not find these records ([known problem 4](docs/wspr.md#known-problems)).
 
 `neo-rx wspr upload --json` drains the queue and reports `attempted`, `succeeded`,
 `failed`, and a `last_error` string so automation can react to stalled queues.
 Each upload uses the rtlsdr-wsprd HTTPS GET contract (same params as `function=wspr`).
 
 Uploader logs live under `~/.local/share/neo-rx/logs/wspr/` (or per-instance when using `--instance-id`); set
-`NEO_RX_LOG_LEVEL=DEBUG` to watch each attempt/heartbeat in real time, and see
+`NEO_RX_LOG_LEVEL=DEBUG` to watch each attempt in real time, and see
 `docs/wspr.md` for rate-limit and troubleshooting guidance.
 
 > **Safety gate:** `neo-rx wspr upload` refuses to contact WSPRnet unless `[wspr].uploader_enabled = true`, preventing accidental network submissions.
 
 ## 8. ADS-B Monitoring (optional)
 
-Monitor aircraft traffic using dump1090/readsb with optional ADS-B Exchange reporting:
+Monitor aircraft traffic using dump1090/readsb. Reporting to ADS-B Exchange is done by its own feeder; `neo-rx` only checks the feeder's status.
 
 ```bash
 neo-rx adsb listen
@@ -406,7 +406,7 @@ neo-rx adsb listen [--json-path /run/readsb/aircraft.json]
 # Run diagnostics
 neo-rx adsb diagnostics [--verbose] [--json]
 
-# Interactive setup
+# Check the environment (saves no settings)
 neo-rx adsb setup
 ```
 
@@ -469,7 +469,8 @@ neo-rx adsb diagnostics --verbose
 
 This will show:
 
-- dump1090/readsb installation and status
+- dump1090/readsb installation, service status, and configuration
+- Whether `aircraft.json` is readable, the SDR, and free disk space
 - ADS-B Exchange feedclient installation
 - Feed and MLAT service status
 
@@ -488,96 +489,79 @@ mosquitto_sub -h <broker-host> -p 1883 -t 'neo_rx/adsb/aircraft' -v
 
 ## MQTT Publishing
 
-Neo-RX can publish runtime data to an MQTT broker for dashboarding or downstream processing. Enable and configure MQTT in your main `config.toml` under the `[mqtt]` table. Each mode publishes to a distinct topic by default.
+The ADS-B and WSPR modes can publish to an MQTT broker for dashboards or downstream processing. APRS mode does not publish to MQTT.
 
-### Configure MQTT (global)
+### Configure MQTT
 
-Add the following to your config (used by all modes):
+Add the following to `config.toml`:
 
 ```toml
 [mqtt]
 enabled = true           # set true to publish
-host = "localhost"       # broker host
+host = "localhost"       # broker host (default 127.0.0.1)
 port = 1883              # broker port
-topic = "neo_rx/{mode}"  # optional base topic; modes override
+# topic = "my/topic"     # optional: replaces the default topic for BOTH modes
 ```
 
-### APRS
+Leave `topic` unset to keep each mode on its own default topic. The value is used exactly as written; there are no placeholders.
 
-- Default topic: `neo_rx/aprs/frames`
-- Payloads: decoded frame summaries suitable for dashboards (callsign, path, type). Exact content may vary by release.
-- Enable via `[mqtt]` config (global). APRS will honor the broker settings and publish when enabled.
-
-Run and subscribe:
-
-```bash
-neo-rx aprs listen
-mosquitto_sub -h localhost -p 1883 -t 'neo_rx/aprs/frames' -v
-```
-
-### WSPR
-
-- Default topic: `neo_rx/wspr/spots`
-- Payloads: spot JSON including reporter callsign, grid, frequency, SNR, drift, timestamp.
-- When `[wspr].uploader_enabled = true`, publishing continues alongside uploader queueing.
-
-Run and subscribe:
-
-```bash
-neo-rx wspr listen
-mosquitto_sub -h localhost -p 1883 -t 'neo_rx/wspr/spots' -v
-```
+While the broker is unreachable, messages are queued on disk (up to 10,000, in `~/.local/state/neo_rx/mqtt/`, or under `XDG_STATE_HOME`) and sent once it connects. All modes and instances share this queue.
 
 ### ADS-B
 
 - Default topic: `neo_rx/adsb/aircraft`
-- Payloads: per-aircraft JSON with `hex`, `flight`, `altitude_ft`, `latitude`, `longitude`.
+- Payload: one JSON object per aircraft with `hex`, `flight`, `altitude_ft`, `on_ground`, `latitude`, `longitude`.
 - neo-rx reads `aircraft.json` from `readsb`/`dump1090`; publishing does not control the SDR.
-
-Run and subscribe:
 
 ```bash
 neo-rx adsb listen
 mosquitto_sub -h localhost -p 1883 -t 'neo_rx/adsb/aircraft' -v
 ```
 
+### WSPR (experimental)
+
+- Default topic: `neo_rx/wspr/spots`
+- Intended payload: spot JSON including reporter callsign, grid, frequency, SNR, drift, and timestamp.
+- Nothing is published at present, because decoded signals are not turned into spots ([known problems](docs/wspr.md#known-problems)).
+
 ### Notes
 
-- Topics: You can override the default topic via `[mqtt].topic`. Some modes may append a suffix (e.g., `adsb/aircraft`).
-- Broker auth/TLS: If your broker requires authentication or TLS, run it behind a local bridge or adapt the telemetry publisher to include credentials (future enhancement).
-- Performance: Messages are small and published at the poll cadence (typically 1 Hz). Use per-instance IDs to isolate streams from concurrent runs.
+- Broker auth/TLS is not supported. If your broker requires it, run a local bridge.
+- ADS-B publishes at the poll interval (1 second by default).
+- `--instance-id` does not change topics.
 
 ## Concurrent operation
 
-Run APRS, WSPR, and ADS-B simultaneously on different SDRs:
+`--instance-id` gives each run its own data and log directories, but `neo-rx` cannot choose which SDR a mode uses: `--device-id` is accepted and ignored.
+
+- **ADS-B with APRS** works with two dongles, because the ADS-B decoder owns its own SDR. APRS always uses device index 0, so configure the decoder with the serial number of the other dongle.
+- **APRS with WSPR** is not supported: both open the first device.
 
 ```bash
-# Terminal 1: APRS iGate on first SDR
-neo-rx aprs listen --device-id 00000001 --instance-id aprs-east
+# Terminal 1: APRS iGate (SDR at device index 0)
+neo-rx aprs listen --instance-id aprs-east
 
-# Terminal 2: WSPR monitor on second SDR
-neo-rx wspr listen --device-id 00000002 --instance-id wspr-20m
-
-# Terminal 3: ADS-B monitor on third SDR (via dump1090)
+# Terminal 2: ADS-B monitor (second SDR, owned by the decoder)
 neo-rx adsb listen --instance-id adsb-local
 ```
 
-Each instance maintains isolated data and log directories:
+Each instance has its own directories:
 
-- APRS: `~/.local/share/neo-rx/instances/aprs-east/aprs/` (data), `~/.local/share/neo-rx/instances/aprs-east/logs/aprs/` (logs)
-- WSPR: `~/.local/share/neo-rx/instances/wspr-20m/wspr/` (data), `~/.local/share/neo-rx/instances/wspr-20m/logs/wspr/` (logs)
+- APRS: `~/.local/share/neo-rx/instances/aprs-east/logs/aprs/` (logs)
 - ADS-B: `~/.local/share/neo-rx/instances/adsb-local/adsb/` (data), `~/.local/share/neo-rx/instances/adsb-local/logs/adsb/` (logs)
+
+If `--data-dir` or `NEO_RX_DATA_DIR` is also set, the main `neo-rx.log` goes to `<data-dir>/logs/<mode>/` without the instance subdirectory. An existing `NEO_RX_INSTANCE_ID` or `NEO_RX_DATA_DIR` environment variable takes precedence over the matching option.
 
 ## Troubleshooting
 
-- `neo-rx aprs diagnostics`, `neo-rx wspr diagnostics`, or `neo-rx adsb diagnostics` surfaces missing dependencies, SDR availability, and network reachability issues.
-- Ensure `rtl_fm`, `rtl_test`, `direwolf`, and `sox` (optional) are installed and executable.
-- Review mode-specific logs under `~/.local/share/neo-rx/logs/{aprs,wspr}/` (or per-instance paths) for detailed errors. If you want on-disk logs to expire automatically, configure host-level rotation (for example a `logrotate` rule with `weekly` + `rotate 4` against `~/.local/share/neo-rx/logs/**/*.log`). See `docs/diagnostics.md` for the sample stanza and systemd notes.
-- Re-run `neo-rx aprs setup --reset` or `neo-rx wspr setup --reset` if you need to regenerate configuration files or templates.
+- `neo-rx aprs diagnostics` checks the Python environment, configuration, SDR, Direwolf, APRS-IS reachability, and disk space. `neo-rx adsb diagnostics` checks the decoder, SDR, disk space, and feeder. `neo-rx wspr diagnostics` only reports an upconverter hint, disk space, and upload queue depth.
+- For APRS, ensure `rtl_fm`, `rtl_test`, and `direwolf` are installed and executable.
+- Review the logs under `~/.local/share/neo-rx/logs/{aprs,wspr,adsb}/` (or per-instance paths). `neo-rx.log` rotates weekly on its own; see `docs/diagnostics.md` for systemd notes and for rotating other logs.
+- To start the configuration over, run `neo-rx aprs setup --reset`.
 
 ## Onboarding and setup details
 
-For a full specification of the interactive onboarding flow (what `neo-rx aprs setup` does, preconditions, prompts, validation rules, and implementation notes), see the detailed onboarding specification in the docs:
+The onboarding specification describes the intended setup flow (preconditions, prompts, validation rules, and implementation notes). Not all of it is implemented:
 
 - [docs/onboarding-spec.md](docs/onboarding-spec.md)
 
@@ -585,7 +569,7 @@ For a full specification of the interactive onboarding flow (what `neo-rx aprs s
 
 - [docs/INSTALL.md](docs/INSTALL.md) — full installer walkthrough and manual setup
 - [docs/diagnostics.md](docs/diagnostics.md) — diagnostics internals and log rotation
-- [docs/wspr.md](docs/wspr.md) — WSPR uploader rate limits and troubleshooting
+- [docs/wspr.md](docs/wspr.md) — WSPR known problems, design, and uploader notes
 - [docs/direwolf-setup-debian.md](docs/direwolf-setup-debian.md) / [docs/direwolf-integration.md](docs/direwolf-integration.md) — Direwolf configuration
 - [docs/troubleshooting.md](docs/troubleshooting.md) — common problems and fixes
 - [docs/ROADMAP.md](docs/ROADMAP.md) — planned features and open follow-ups
