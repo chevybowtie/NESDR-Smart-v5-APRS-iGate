@@ -47,11 +47,14 @@ def run_listen(args: Namespace) -> int:
     publisher = None
     if cfg and getattr(cfg, "mqtt_enabled", False):
         try:
+            from neo_wspr.wspr.capture import DEFAULT_MQTT_TOPIC
             from neo_wspr.wspr.publisher import make_publisher_from_config
 
             publisher = make_publisher_from_config(cfg)
             if publisher:
-                publisher.topic = getattr(cfg, "mqtt_topic", "neo_rx/wspr/spots")
+                publisher.topic = (
+                    getattr(cfg, "mqtt_topic", None) or DEFAULT_MQTT_TOPIC
+                )
                 publisher.connect()
         except Exception:
             LOG.exception("Failed to create/connect publisher; continuing without")
@@ -161,6 +164,7 @@ def run_listen(args: Namespace) -> int:
         LOG.info("WSPR monitoring interrupted by user")
     finally:
         capture.stop()
+        stop_event.set()
         if kb_thread and kb_thread.is_alive():
             kb_thread.join(timeout=1)
 

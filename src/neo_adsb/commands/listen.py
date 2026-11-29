@@ -152,18 +152,16 @@ def run_listen(args: Namespace) -> int:
     publisher = None
     if cfg and getattr(cfg, "mqtt_enabled", False):
         try:
+            from neo_adsb.adsb.capture import DEFAULT_MQTT_TOPIC
             from neo_telemetry.mqtt_publisher import MqttPublisher
 
-            publisher = MqttPublisher(
-                host=getattr(cfg, "mqtt_host", "localhost"),
-                port=getattr(cfg, "mqtt_port", 1883),
-            )
-            publisher.topic = getattr(cfg, "mqtt_topic", "neo_rx/adsb/aircraft")
+            # Unset options are present on the config as None.
+            host = getattr(cfg, "mqtt_host", None) or "127.0.0.1"
+            port = getattr(cfg, "mqtt_port", None) or 1883
+            publisher = MqttPublisher(host=host, port=port)
+            publisher.topic = getattr(cfg, "mqtt_topic", None) or DEFAULT_MQTT_TOPIC
             LOG.info(
-                "MQTT: connecting to %s:%s, topic=%s",
-                getattr(cfg, "mqtt_host", "localhost"),
-                getattr(cfg, "mqtt_port", 1883),
-                publisher.topic,
+                "MQTT: connecting to %s:%s, topic=%s", host, port, publisher.topic
             )
             publisher.connect()
             LOG.info("MQTT: connected; publishing enabled")
@@ -284,6 +282,7 @@ def run_listen(args: Namespace) -> int:
         LOG.info("ADS-B monitoring interrupted by user")
     finally:
         capture.stop()
+        stop_event.set()
         if kb_thread and kb_thread.is_alive():
             kb_thread.join(timeout=1)
 
@@ -313,7 +312,10 @@ def _display_aircraft(aircraft_list: list) -> None:
     for ac in sorted_ac[:20]:  # Show top 20 by altitude
         icao = ac.hex_id or ""
         flight = (ac.flight or "").strip()
-        alt = str(ac.altitude_ft) if ac.altitude_ft else ""
+        if ac.on_ground:
+            alt = "ground"
+        else:
+            alt = "" if ac.altitude_ft is None else str(ac.altitude_ft)
         spd = f"{ac.ground_speed_kt:.0f}" if ac.ground_speed_kt else ""
         track = f"{ac.track_deg:.0f}" if ac.track_deg else ""
         lat = f"{ac.latitude:.4f}" if ac.latitude else ""

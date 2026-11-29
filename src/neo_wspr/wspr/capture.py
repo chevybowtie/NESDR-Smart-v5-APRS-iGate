@@ -28,6 +28,8 @@ CaptureFunc = Callable[[int, int], Iterable[bytes | str]]
 # weeks) via this environment variable. See HARDENING.md item 6.
 SPOTS_LOG_RETENTION_ENV_VAR = "NEO_RX_WSPR_LOG_RETENTION_WEEKS"
 
+DEFAULT_MQTT_TOPIC = "neo_rx/wspr/spots"
+
 
 def _encode_iq_samples(samples: Iterable[complex]) -> bytes:
     """Encode complex SDR samples as interleaved signed 16-bit IQ bytes."""
@@ -488,7 +490,7 @@ class WsprCapture:
         if self._publisher is None:
             return
         try:
-            topic = getattr(self._publisher, "topic", "neo_rx/wspr/spots")
+            topic = getattr(self._publisher, "topic", None) or DEFAULT_MQTT_TOPIC
             self._publisher.publish(topic, spot)  # type: ignore[attr-defined]
         except Exception:
             LOG.exception("Publisher failed to publish spot; continuing")

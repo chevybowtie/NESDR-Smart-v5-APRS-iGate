@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import atexit
 import os
 import sys
 import threading
@@ -59,7 +60,7 @@ def start_keyboard_listener(
 
     The worker thread runs until stop_event is set, reading keypresses with
     select() and pushing them to command_queue. Terminal settings are restored
-    on thread exit.
+    when the thread exits, or when the program exits while it is still running.
 
     Args:
         stop_event: Signal to stop the listener thread.
@@ -102,6 +103,12 @@ def start_keyboard_listener(
     except termios.error:
         return None
 
+    def restore_terminal() -> None:
+        try:
+            termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
+        except termios.error:
+            pass
+
     def worker() -> None:
         try:
             while not stop_event.is_set():
@@ -117,11 +124,12 @@ def start_keyboard_listener(
                     if ch:
                         command_queue.put(ch)
         finally:
-            try:
-                termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
-            except termios.error:
-                pass
+            restore_terminal()
+            atexit.unregister(restore_terminal)
 
+    # The worker is a daemon thread, so its cleanup is skipped if the program
+    # exits while it is still running; this covers that case.
+    atexit.register(restore_terminal)
     thread = threading.Thread(target=worker, name=name, daemon=True)
     thread.start()
     return thread

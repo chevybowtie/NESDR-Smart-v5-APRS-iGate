@@ -20,12 +20,17 @@ All notable changes to this project will be documented in this file.
 - `software_tocall` now applies to the beacon only; packets heard on RF are no longer rewritten.
 - The Direwolf template no longer contains the APRS-IS passcode, server, or beacon settings.
 - The upconverter is disabled by default in new configurations.
+- ADS-B MQTT messages and the aircraft log include an `on_ground` field.
 
 ### Fixed
 - `--no-aprsis` no longer lets Direwolf upload or beacon to APRS-IS.
 - Rerunning `aprs setup` keeps settings it does not ask about.
 - `aprs setup --dry-run` no longer deletes the configuration (with `--reset`) or changes the system keyring.
 - A line break inside a packet can no longer inject a second line into the APRS-IS stream.
+- ADS-B: an aircraft reported as on the ground no longer causes the whole update to be dropped, and an altitude of zero is no longer treated as missing.
+- ADS-B MQTT messages are now JSON objects; they were JSON-encoded twice. Consumers that decoded them twice need updating.
+- MQTT publishing works when host, port, or topic are not configured. Previously queued messages with no topic are discarded.
+- The terminal is restored (echo on) however a listener exits, including Ctrl-C and startup failures.
 
 ## [0.5.1] - 2026-09-11
 

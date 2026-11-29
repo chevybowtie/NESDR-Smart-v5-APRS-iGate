@@ -198,6 +198,11 @@ class MqttPublisher:
                     record = json.loads(text)
                     topic = record.get("topic")
                     body = record.get("body")
+                    if not topic:
+                        # Can never be delivered, so do not retry it forever.
+                        LOG.warning("Discarding queued message with no topic: %s", p)
+                        self._queue.remove(p)
+                        continue
                     self._client.publish(topic, body)
                     # remove on success
                     self._queue.remove(p)

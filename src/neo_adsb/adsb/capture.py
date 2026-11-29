@@ -30,6 +30,8 @@ ADSB_FREQUENCY_HZ = 1_090_000_000
 # weeks) via this environment variable. See HARDENING.md item 5.
 AIRCRAFT_LOG_RETENTION_ENV_VAR = "NEO_RX_ADSB_LOG_RETENTION_WEEKS"
 
+DEFAULT_MQTT_TOPIC = "neo_rx/adsb/aircraft"
+
 
 @dataclass
 class AircraftState:
@@ -38,6 +40,7 @@ class AircraftState:
     hex_id: str
     flight: str | None = None
     altitude_ft: int | None = None
+    on_ground: bool = False
     ground_speed_kt: float | None = None
     track_deg: float | None = None
     latitude: float | None = None
@@ -63,6 +66,21 @@ class CaptureStats:
     unique_aircraft: int = 0
     max_range_nm: float = 0.0
     max_altitude_ft: int = 0
+
+
+def _parse_altitude(record: dict) -> tuple[int | None, bool]:
+    """Return ``(altitude_ft, on_ground)`` for one decoder aircraft record.
+
+    Decoders report ``alt_baro`` as the string ``"ground"`` for an aircraft on
+    the surface. Geometric altitude is preferred when it is a number; anything
+    that is not a number is treated as unknown.
+    """
+    on_ground = record.get("alt_baro") == "ground"
+    for key in ("alt_geom", "alt_baro"):
+        value = record.get(key)
+        if isinstance(value, (int, float)):
+            return int(value), on_ground
+    return None, on_ground
 
 
 class Dump1090Client:
@@ -120,7 +138,7 @@ class Dump1090Client:
 
                 # Update state from JSON data
                 state.flight = ac_data.get("flight", "").strip() or state.flight
-                state.altitude_ft = ac_data.get("alt_geom") or ac_data.get("alt_baro")
+                state.altitude_ft, state.on_ground = _parse_altitude(ac_data)
                 state.ground_speed_kt = ac_data.get("gs")
                 state.track_deg = ac_data.get("track")
                 state.latitude = ac_data.get("lat")
@@ -350,6 +368,7 @@ class AdsbCapture:
                     "hex": ac.hex_id,
                     "flight": ac.flight,
                     "altitude_ft": ac.altitude_ft,
+                    "on_ground": ac.on_ground,
                     "ground_speed_kt": ac.ground_speed_kt,
                     "track_deg": ac.track_deg,
                     "latitude": ac.latitude,
@@ -367,18 +386,18 @@ class AdsbCapture:
         if not self._publisher:
             return
         try:
-            topic = getattr(self._publisher, "topic", "neo_rx/adsb/aircraft")
+            topic = getattr(self._publisher, "topic", None) or DEFAULT_MQTT_TOPIC
             count = 0
             for ac in aircraft:
-                payload = json.dumps(
-                    {
-                        "hex": ac.hex_id,
-                        "flight": ac.flight,
-                        "altitude_ft": ac.altitude_ft,
-                        "latitude": ac.latitude,
-                        "longitude": ac.longitude,
-                    }
-                )
+                # The publisher does the JSON encoding.
+                payload = {
+                    "hex": ac.hex_id,
+                    "flight": ac.flight,
+                    "altitude_ft": ac.altitude_ft,
+                    "on_ground": ac.on_ground,
+                    "latitude": ac.latitude,
+                    "longitude": ac.longitude,
+                }
                 self._publisher.publish(topic, payload)
                 count += 1
             if logging.getLogger(__name__).isEnabledFor(logging.DEBUG):
