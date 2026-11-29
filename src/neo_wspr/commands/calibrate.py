@@ -53,8 +53,8 @@ def run_calibrate(args: Namespace) -> int:
     band_str = getattr(args, "band", None)
     if band_str:
         expected_freq = BAND_DIAL_HZ.get(band_str)
-    elif cfg and getattr(cfg, "wspr_bands_hz", None):
-        expected_freq = cfg.wspr_bands_hz[0]
+    elif configured_bands := getattr(cfg, "wspr_bands_hz", None):
+        expected_freq = configured_bands[0]
 
     try:
         result = estimate_offset_from_spots(spots, expected_freq)

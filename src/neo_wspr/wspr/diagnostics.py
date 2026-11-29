@@ -50,12 +50,12 @@ def detect_upconverter_hint(spots: Iterable[dict] | None = None) -> Dict[str, ob
     snrs = []
     for s in spots_list:
         try:
-            f = float(s.get("freq_hz"))
+            f = float(s["freq_hz"])
             freqs.append(f)
         except Exception:
             continue
         try:
-            snr = float(s.get("snr_db"))
+            snr = float(s["snr_db"])
             snrs.append(snr)
         except Exception:
             pass

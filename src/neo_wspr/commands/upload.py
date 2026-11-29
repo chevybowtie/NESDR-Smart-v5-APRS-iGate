@@ -54,13 +54,6 @@ def run_upload(args: Namespace) -> int:
     try:
         uploader = WsprUploader(queue_path=queue_path)
 
-        # Optional heartbeat prior to draining queue
-        if getattr(args, "heartbeat", False):
-            try:
-                uploader.send_heartbeat(callsign=getattr(cfg, "callsign", None))
-            except Exception:
-                LOG.exception("Heartbeat send failed; continuing to drain queue")
-
         result = uploader.drain()
         LOG.info(
             "Upload drain complete: attempted=%d succeeded=%d failed=%d",
@@ -74,12 +67,6 @@ def run_upload(args: Namespace) -> int:
 
         # Emit JSON if requested
         if getattr(args, "json", False):
-            if getattr(args, "heartbeat", False):
-                try:
-                    # Mark that heartbeat was sent for JSON output expectations
-                    result["heartbeat_sent"] = True
-                except Exception:
-                    pass
             result.setdefault("last_error", None)
             print(json.dumps(result, indent=2))
 

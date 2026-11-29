@@ -31,10 +31,15 @@ def run_scan(args: Namespace) -> int:
     LOG.info("Running WSPR band-scan")
 
     # Determine bands to scan
-    if cfg and getattr(cfg, "wspr_bands_hz", None):
-        bands = cfg.wspr_bands_hz
-    else:
-        bands = [14_080_000, 7_080_000, 3_572_000, 50_294_800, 144_489_000, 432_500_000]
+    default_bands = [
+        14_080_000,
+        7_080_000,
+        3_572_000,
+        50_294_800,
+        144_489_000,
+        432_500_000,
+    ]
+    bands: list[int] = getattr(cfg, "wspr_bands_hz", None) or default_bands
 
     duration = getattr(cfg, "wspr_capture_duration_s", 120) if cfg else 120
 

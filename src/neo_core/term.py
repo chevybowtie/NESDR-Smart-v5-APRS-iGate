@@ -6,6 +6,7 @@ import atexit
 import os
 import sys
 import threading
+from collections.abc import Callable, Mapping
 from queue import Queue, Empty
 from typing import Literal
 
@@ -133,9 +134,9 @@ def start_keyboard_listener(
 
 def process_commands(
     queue: Queue[str],
-    handlers: dict[str, "callable"],
+    handlers: Mapping[str, Callable[[], object]],
     *,
-    default: "callable" | None = None,
+    default: Callable[[], object] | None = None,
 ) -> None:
     """Drain queue and dispatch to handlers by single-character key.
 

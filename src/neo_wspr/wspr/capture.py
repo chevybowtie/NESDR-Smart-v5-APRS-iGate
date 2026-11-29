@@ -14,6 +14,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Optional, TYPE_CHECKING
 
+from neo_core.config import StationConfig
+from neo_core.publisher import Publisher
 from neo_core.radio.device import find_device_index, list_serials
 from neo_core.rotation import RotatingJsonlWriter
 
@@ -186,11 +188,11 @@ class WsprCapture:
         bands_hz: list[int] | None = None,
         capture_duration_s: int = 119,  # 119 seconds to allow processing time before next 2-min window
         data_dir: Path | None = None,
-        publisher: Optional[object] = None,
+        publisher: Optional[Publisher] = None,
         upconverter_enabled: bool = False,
         upconverter_offset_hz: int | None = None,
         keep_temp: bool = False,
-        station_config: Optional[object] = None,
+        station_config: StationConfig | None = None,
         uploader: "WsprUploader | None" = None,
         device: str | None = None,
     ) -> None:
@@ -514,7 +516,7 @@ class WsprCapture:
             return
         try:
             topic = getattr(self._publisher, "topic", None) or DEFAULT_MQTT_TOPIC
-            self._publisher.publish(topic, spot)  # type: ignore[attr-defined]
+            self._publisher.publish(topic, spot)
         except Exception:
             LOG.exception("Publisher failed to publish spot; continuing")
 

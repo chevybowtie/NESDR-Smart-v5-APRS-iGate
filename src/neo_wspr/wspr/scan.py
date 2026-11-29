@@ -30,7 +30,7 @@ def score_band(spots: List[dict], duration_s: int) -> dict:
     band_decodes = len(spots)
     decodes_per_min = band_decodes / (duration_s / 60.0)
 
-    snrs = [s.get("snr_db") for s in spots if s.get("snr_db") is not None]
+    snrs = [snr for s in spots if (snr := s.get("snr_db")) is not None]
     median_snr_db = int(median(snrs)) if snrs else None
     max_snr_db = int(max(snrs)) if snrs else None
     unique_calls = len({s.get("call") for s in spots if s.get("call")})

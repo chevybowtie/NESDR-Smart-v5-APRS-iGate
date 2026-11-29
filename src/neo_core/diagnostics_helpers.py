@@ -8,7 +8,9 @@ import socket
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
+
+CheckStatus = Literal["ok", "warning", "error"]
 
 
 @dataclass(slots=True)
@@ -48,7 +50,7 @@ DEFAULT_DISK_ERROR_PERCENT_FREE = 3.0
 class DiskSpaceResult:
     """Represents the outcome of a free-disk-space check."""
 
-    status: str  # "ok" | "warning" | "error"
+    status: CheckStatus
     message: str
     details: dict[str, Any] = field(default_factory=dict)
 
@@ -114,6 +116,7 @@ def check_disk_space(
         "percent_free": round(percent_free, 1),
     }
 
+    status: CheckStatus
     if percent_free <= error_threshold:
         status = "error"
     elif percent_free <= warn_threshold:
@@ -144,7 +147,7 @@ DEFAULT_QUEUE_ERROR_COUNT = 500
 class QueueDepthResult:
     """Represents the outcome of a backed-up-queue depth check."""
 
-    status: str  # "ok" | "warning" | "error"
+    status: CheckStatus
     message: str
     details: dict[str, Any] = field(default_factory=dict)
 
@@ -209,6 +212,7 @@ def check_queue_depth(
 
     details = {"path": str(target), "count": count}
 
+    status: CheckStatus
     if count >= error_threshold:
         status = "error"
     elif count >= warn_threshold:

@@ -40,7 +40,7 @@ class WsprUploader:
         credentials: Dict[str, str] | None = None,
         queue_path: str | Path | None = None,
         base_url: str | None = None,
-        session: object | None = None,
+        session: Any = None,  # a requests.Session, or a stand-in
         clock: Callable[[], float] | None = None,
     ) -> None:
         if requests is None:  # pragma: no cover - exercised when extra missing
@@ -124,37 +124,6 @@ class WsprUploader:
                 self._last_upload_error = "Spot missing metadata required for upload"
             return False
         success_message = f"Uploaded WSPR spot {params.get('tcall')} ({params.get('tgrid')} → {params.get('rgrid')})"
-        return self._perform_request(params, success_log=success_message)
-
-    def send_heartbeat(
-        self,
-        *,
-        reporter_call: str,
-        reporter_grid: str,
-        dial_freq_hz: float,
-        target_freq_hz: float | None = None,
-        reporter_power_dbm: float | int | None = None,
-        percent_time: float | int | None = None,
-    ) -> bool:
-        """Send a wsprstat heartbeat when no uploads were performed."""
-
-        self._last_upload_error = None
-        params = self._build_stat_params(
-            reporter_call=reporter_call,
-            reporter_grid=reporter_grid,
-            dial_freq_hz=dial_freq_hz,
-            target_freq_hz=target_freq_hz,
-            reporter_power_dbm=reporter_power_dbm,
-            percent_time=percent_time,
-        )
-        if params is None:
-            if self._last_upload_error is None:
-                self._last_upload_error = "Heartbeat missing metadata"
-            return False
-
-        success_message = (
-            f"Sent WSPR heartbeat for {params.get('rcall')} at {params.get('rqrg')} MHz"
-        )
         return self._perform_request(params, success_log=success_message)
 
     def drain(
@@ -331,69 +300,6 @@ class WsprUploader:
             "tcall": target_call,
             "tgrid": target_grid,
             "dbm": f"{int(round(reporter_power))}",
-            "version": self._version_tag,
-            "mode": "2",
-        }
-        return params
-
-    def _build_stat_params(
-        self,
-        *,
-        reporter_call: object,
-        reporter_grid: object,
-        dial_freq_hz: object,
-        target_freq_hz: object | None,
-        reporter_power_dbm: object | None,
-        percent_time: object | None,
-    ) -> Dict | None:
-        missing: list[str] = []
-
-        call = _as_str(reporter_call)
-        if not call:
-            missing.append("reporter_callsign")
-
-        grid = _as_str(reporter_grid)
-        if not grid:
-            missing.append("reporter_grid")
-
-        dial_freq = _as_float(dial_freq_hz)
-        if dial_freq is None:
-            missing.append("dial_freq_hz")
-
-        target_freq = _as_float(
-            target_freq_hz if target_freq_hz is not None else dial_freq
-        )
-        if target_freq is None:
-            missing.append("target_freq_hz")
-
-        power = _as_float(reporter_power_dbm)
-        if power is None:
-            missing.append("reporter_power_dbm")
-
-        pct = _as_float(percent_time if percent_time is not None else 100.0)
-        if pct is None:
-            missing.append("percent_time")
-
-        if missing:
-            missing_fields = ", ".join(sorted(missing))
-            LOG.warning("Skipping WSPR heartbeat; missing metadata: %s", missing_fields)
-            self._last_upload_error = f"Heartbeat missing metadata: {missing_fields}"
-            return None
-
-        pct = cast(float, pct)
-        dial_freq = cast(float, dial_freq)
-        target_freq = cast(float, target_freq)
-        power = cast(float, power)
-        pct = max(0.0, min(100.0, pct))
-
-        params = {
-            "function": "wsprstat",
-            "rcall": call,
-            "rgrid": grid,
-            "rqrg": _format_freq_mhz(dial_freq),
-            "tpct": f"{int(round(pct))}",
-            "tqrg": _format_freq_mhz(target_freq),
-            "dbm": f"{int(round(power))}",
             "version": self._version_tag,
             "mode": "2",
         }

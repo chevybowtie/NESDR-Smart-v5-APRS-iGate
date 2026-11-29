@@ -15,7 +15,6 @@ from neo_core import config as config_module
 def _base_args():
     return Namespace(
         upload=True,
-        heartbeat=False,
         json=False,
         scan=False,
         diagnostics=False,

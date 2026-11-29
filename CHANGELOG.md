@@ -22,7 +22,11 @@ All notable changes to this project will be documented in this file.
 - APRS iGate filtering: packets with `TCPIP`, `TCPXX`, `NOGATE`, or `RFONLY` in the header, and queries, are not forwarded; third-party packets are unwrapped first. Blocked packets are logged and counted as `filtered`.
 - Detection of stalled APRS-IS connections: after 90 seconds without server data the connection is aborted, discarding undelivered data, and reopened.
 
+### Removed
+- The WSPR uploader's heartbeat (`send_heartbeat` and the `heartbeat_sent` output). The command line never accepted `--heartbeat`, and the call behind it could not succeed.
+
 ### Changed
+- `scripts/verify_release.sh` always runs `mypy`, which now reports no errors.
 - `aprs setup` asks the WSPR questions only when the configuration already has WSPR settings, no longer whenever a system keyring is available.
 - With `--json`, log messages go to standard error, so standard output holds only the JSON document.
 - With both a custom data directory and an instance ID, log files go to `<data-dir>/instances/<id>/logs/<mode>/` like other instance data.

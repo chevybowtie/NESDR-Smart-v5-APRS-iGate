@@ -14,7 +14,7 @@ from collections import deque
 from dataclasses import replace
 from getpass import getpass
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable, cast
 
 from neo_aprs.aprs.direwolf_config import write_modem_only_config
 from neo_core import config as config_module
@@ -263,7 +263,8 @@ def _default(
 ) -> object | None:
     if config is None:
         return fallback
-    return getattr(config, attr)
+    value: object = getattr(config, attr)
+    return value
 
 
 def _validate_callsign(value: str) -> None:
@@ -386,7 +387,7 @@ def _format_prompt(label: str, default: object | None) -> str:
 
 def _parse_int(raw: object) -> int | None:
     try:
-        return int(raw)  # type: ignore[arg-type]
+        return int(cast(Any, raw))
     except (TypeError, ValueError):
         return None
 

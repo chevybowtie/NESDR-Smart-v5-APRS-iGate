@@ -13,7 +13,7 @@ set -euo pipefail
 #  - install packages with extras (direwolf,dev) in dependency order
 #  - run ruff (format/lint) if available
 #  - run pytest
-#  - run mypy (optional, enabled by setting RUN_MYPY=1)
+#  - run mypy
 #  - build wheels for all packages
 
 WD="$(cd "$(dirname "$0")/.." && pwd)"
@@ -74,13 +74,11 @@ echo "Running pytest"
 cd "$WD"
 PYTHONPATH="$WD/src" "$VENV_DIR/bin/python" -m pytest -q
 
-if [ "${RUN_MYPY:-0}" = "1" ]; then
-  echo "Running mypy (RUN_MYPY=1)"
-  "$VENV_DIR/bin/python" -m mypy "$WD/src" || {
-    echo "mypy failed" >&2
-    exit 2
-  }
-fi
+echo "Running mypy"
+"$VENV_DIR/bin/python" -m mypy "$WD/src" || {
+  echo "mypy failed" >&2
+  exit 2
+}
 
 echo "Installing build helper and building wheels for all packages"
 rm -rf "$WD/dist" "$WD/build" "$WD"/*.egg-info "$WD/src"/*/*.egg-info "$WD/src"/*/dist || true

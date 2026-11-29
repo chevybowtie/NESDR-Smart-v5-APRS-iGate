@@ -31,8 +31,8 @@ try:  # Optional dependency for secure credential storage
     import keyring as _keyring  # type: ignore[import]
     from keyring.errors import KeyringError  # type: ignore[import]
 except ImportError:  # pragma: no cover - keyring not installed
-    _keyring = None
-    KeyringError = Exception
+    _keyring = None  # type: ignore[assignment]
+    KeyringError = Exception  # type: ignore[assignment,misc]
 
 CONFIG_VERSION = 1
 CONFIG_ENV_VAR = "NEO_RX_CONFIG_PATH"

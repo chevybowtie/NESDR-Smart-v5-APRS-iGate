@@ -44,9 +44,6 @@ unreliable.
 
 ### Upload
 
-- `commands/upload.py` calls `send_heartbeat()` with an argument it does not
-  accept, then reports `heartbeat_sent` anyway. The CLI has no `--heartbeat`
-  option, so this path cannot currently be reached from the command line.
 - Any non-empty HTTP 200 response counts as success, including a rejection, and
   the spot is removed from the queue.
 - `listen` only queues spots; nothing uploads them automatically, and
@@ -80,7 +77,6 @@ unreliable.
 | Command or option | Behaviour |
 |-------------------|-----------|
 | `calibrate --band` | Rejected by the parser, although the code would read it |
-| `upload --heartbeat` | Rejected by the parser |
 | `setup` | There is no setup wizard; it saves `--device-id`, if given, and runs diagnostics |
 
 ### Tests
@@ -223,8 +219,6 @@ to prevent corruption on unexpected shutdown.
 - `upload_spot(spot)`: performs the WSPRnet HTTPS GET submission (via `requests`)
   using the same query parameters as `rtlsdr-wsprd`; queue, drain, and upload
   are all fully implemented.
-- `send_heartbeat(...)`: issues a `wsprstat` heartbeat (matching `rtlsdr-wsprd`)
-  so stations can publish a “no uploads this slot” beacon when desired.
 
 **Example usage:**
 
@@ -251,9 +245,7 @@ neo-rx wspr upload --input ~/.local/share/neo-rx/wspr/runs/<label>
 ```
 
 JSON drain output always includes `attempted`, `succeeded`, `failed`, and
-`last_error` (which is `null` when the last run succeeded). When `--heartbeat`
-is set, the JSON blob also records `heartbeat_sent` plus a `heartbeat_error`
-string if the stat ping failed.
+`last_error` (which is `null` when the last run succeeded).
 
 The CLI now logs the first failing error surfaced by `drain()` so you can see
 whether the queue is blocked on metadata issues, HTTP errors, or network
@@ -267,9 +259,6 @@ exceptions without digging through debug logs.
 - **Logs:** Upload attempts are logged at DEBUG (shows rcall/target) while successes
   land at INFO and failures at WARNING. Enable `NEO_RX_LOG_LEVEL=DEBUG` when chasing
   HTTP/metadata issues; log files live under `~/.local/share/neo-rx/logs/neo-rx.log`.
-- **Heartbeats:** Use `neo-rx wspr upload --heartbeat` to emit a `wsprstat` ping whenever
-  a drain cycle produces zero successful uploads. The JSON response includes `heartbeat_sent`
-  plus an error string to aid dashboards.
 - **Rate-limit etiquette:** `wsprnet.org` is mission-critical for shared spectrum.
   Schedule `--upload` runs no more frequently than once per slot (2 minutes), and
   let the built-in exponential backoff handle outages instead of hammering the service.
@@ -350,7 +339,7 @@ M6: Tests, docs, CI updates, optional Docker Compose example (2 days) ✓
 All items originally tracked as stubs are now implemented:
 
 1. **`upload_spot(spot)` in `uploader.py`** ✅ **RESOLVED**
-   - Status: Submits spots to WSPRnet via an HTTPS GET request (`requests`), matching the `rtlsdr-wsprd` query-parameter contract. Queue, drain, retry/backoff, and heartbeat are all functional (`src/neo_wspr/wspr/uploader.py`).
+   - Status: Submits spots to WSPRnet via an HTTPS GET request (`requests`), matching the `rtlsdr-wsprd` query-parameter contract. Queue, drain, and retry/backoff are functional (`src/neo_wspr/wspr/uploader.py`).
 
 2. **`WsprCapture` real-time capture** ✅ **RESOLVED**
    - Status: Fully implemented with RTL-SDR integration, threading for background capture, multi-band cycling (80m/40m/30m/10m), IQ sample capture, and piping to wsprd subprocess.

@@ -134,7 +134,7 @@ def _check_environment() -> Section:
     status: SectionStatus = "ok" if venv_active else "warning"
     message = "Virtualenv active" if venv_active else "Using system interpreter"
 
-    packages = {}
+    packages: dict[str, str | None] = {}
     missing: list[str] = []
     for package in ("numpy", "pyrtlsdr"):
         try:

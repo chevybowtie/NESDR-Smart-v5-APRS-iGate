@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Optional
 
+from neo_core.publisher import Publisher
 from neo_core.rotation import RotatingJsonlWriter
 
 LOG = logging.getLogger(__name__)
@@ -217,7 +218,7 @@ class AdsbCapture:
         json_path: str | Path = "/run/dump1090-fa/aircraft.json",
         poll_interval_s: float = 1.0,
         data_dir: Path | None = None,
-        publisher: Optional[object] = None,
+        publisher: Optional[Publisher] = None,
         station_config: Optional[object] = None,
     ) -> None:
         self._client = Dump1090Client(

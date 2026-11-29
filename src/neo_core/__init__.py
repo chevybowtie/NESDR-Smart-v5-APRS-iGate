@@ -35,7 +35,7 @@ def _version_from_pyproject() -> str:
         if _pyproj.exists():
             with _pyproj.open("rb") as _f:
                 _data = _toml.load(_f)
-            return _data.get("project", {}).get("version", "0.0.0")
+            return str(_data.get("project", {}).get("version", "0.0.0"))
     except Exception:
         pass
     return "0.0.0"

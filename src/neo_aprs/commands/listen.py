@@ -884,47 +884,52 @@ def _append_q_construct(
     """
 
     if isinstance(tnc2_line, (bytes, bytearray)):
-        line = bytes(tnc2_line)
-        if not igate_callsign or b":" not in line or b">" not in line:
-            return line
-        header, info = line.split(b":", 1)
-        try:
-            src, rest = header.split(b">", 1)
-        except ValueError:
-            return line
+        return _append_q_to_bytes(bytes(tnc2_line), igate_callsign, q_type)
+    return _append_q_to_text(tnc2_line, igate_callsign, q_type)
 
-        parts = rest.split(b",") if rest else []
-        if not parts:
-            return line
 
-        dest = parts[0]
-        path_parts = parts[1:]
-        has_q = any(
-            component.lower().startswith(b"q") and len(component) >= 3
-            for component in path_parts
-        )
-        if has_q:
-            return line
+def _append_q_to_bytes(line: bytes, igate_callsign: str, q_type: str) -> bytes:
+    if not igate_callsign or b":" not in line or b">" not in line:
+        return line
+    header, info = line.split(b":", 1)
+    try:
+        src, rest = header.split(b">", 1)
+    except ValueError:
+        return line
 
-        new_path = path_parts + [
-            q_type.encode("ascii"),
-            igate_callsign.upper().encode("ascii"),
-        ]
-        combined = b",".join([dest] + new_path)
-        return src + b">" + combined + b":" + info
+    parts = rest.split(b",") if rest else []
+    if not parts:
+        return line
 
-    line = tnc2_line
+    dest = parts[0]
+    path_parts = parts[1:]
+    has_q = any(
+        component.lower().startswith(b"q") and len(component) >= 3
+        for component in path_parts
+    )
+    if has_q:
+        return line
+
+    new_path = path_parts + [
+        q_type.encode("ascii"),
+        igate_callsign.upper().encode("ascii"),
+    ]
+    combined = b",".join([dest] + new_path)
+    return src + b">" + combined + b":" + info
+
+
+def _append_q_to_text(line: str, igate_callsign: str, q_type: str) -> str:
     if not igate_callsign or ":" not in line or ">" not in line:
-        return tnc2_line
+        return line
     header, info = line.split(":", 1)
     try:
         src, rest = header.split(">", 1)
     except ValueError:
-        return tnc2_line
+        return line
 
     parts = rest.split(",") if rest else []
     if not parts:
-        return tnc2_line
+        return line
 
     dest = parts[0]
     path_parts = parts[1:]
@@ -933,7 +938,7 @@ def _append_q_construct(
         for component in path_parts
     )
     if has_q:
-        return tnc2_line
+        return line
 
     new_path = path_parts + [q_type, igate_callsign.upper()]
     combined = ",".join([dest] + new_path)
@@ -983,15 +988,18 @@ def _handle_keyboard_commands(
     log_path: Path,
     stop_event: threading.Event | None = None,
 ) -> None:
+    def quit_listener() -> None:
+        print("\nExiting iGate...\n", flush=True)
+        if stop_event is not None:
+            stop_event.set()
+
     process_commands(
         command_queue,
         {
             "s": lambda: print(
                 "\n" + _summarize_recent_activity(log_path) + "\n", flush=True
             ),
-            "q": (lambda: (print("\nExiting iGate...\n", flush=True), stop_event.set()))
-            if stop_event is not None
-            else (lambda: print("\nExiting iGate...\n", flush=True)),
+            "q": quit_listener,
             "v": lambda: print(f"\n{_SOFTWARE_NAME} {_SOFTWARE_VERSION}\n", flush=True),
         },
     )

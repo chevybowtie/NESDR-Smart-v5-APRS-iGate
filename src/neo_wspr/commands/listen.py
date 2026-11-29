@@ -87,6 +87,7 @@ def run_listen(args: Namespace) -> int:
         LOG.info("WSPR uploader queue enabled: %s", queue_path)
 
     # Handle band selection
+    bands: list[int] | None
     if selected_band:
         bands = [BAND_DIAL_HZ[selected_band]]
         LOG.info("Monitoring only %s band (%s Hz)", selected_band, bands[0])
@@ -145,12 +146,13 @@ def run_listen(args: Namespace) -> int:
         except Exception:
             pass
 
+    def _quit() -> None:
+        print("\nExiting WSPR monitor...\n", flush=True)
+        stop_event.set()
+        capture.stop()
+
     commands = {
-        "q": lambda: (
-            print("\nExiting WSPR monitor...\n", flush=True),
-            stop_event.set(),
-            capture.stop(),
-        ),
+        "q": _quit,
         "v": lambda: (
             print(f"\nneo-rx {__import__('neo_core').__version__}\n", flush=True)
             if hasattr(__import__("neo_core"), "__version__")
