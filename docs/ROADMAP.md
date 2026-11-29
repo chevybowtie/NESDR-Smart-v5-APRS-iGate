@@ -1,5 +1,8 @@
 ## Future Features & Configuration Options
 
+### WSPR: make it work (currently experimental)
+* Fix the [WSPR known problems](wspr.md#known-problems), starting with the decoder input and output formats
+
 ### WSPR Features
 * **Auto-upload to WSPRnet**: Implement `wspr_auto_upload` config option to automatically upload decoded spots to WSPRnet database
 * **WSPR spot metadata**: Include station location (`latitude`, `longitude`, `altitude_m`) in spot data when available

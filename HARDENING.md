@@ -39,7 +39,7 @@ exhausted.
    Direwolf (and rtl_fm) and reconnects the KISS client, falling back to a
    non-zero exit once `_recover_pipeline()`'s failure budget is exhausted.
 
-3. **RESOLVED — WSPR capture could exit cleanly after a hardware/init
+3. **PARTIALLY RESOLVED — WSPR capture could exit cleanly after a hardware/init
    failure, so `Restart=on-failure` never fired.**
    [`src/neo_wspr/wspr/capture.py`](src/neo_wspr/wspr/capture.py) now tracks
    a `WsprCapture.unexpected_stop` flag, set whenever `_capture_loop()`
@@ -50,7 +50,7 @@ exhausted.
    instead of 0, so a device/init failure now looks like a real failure to
    systemd's `Restart=on-failure` instead of a clean shutdown.
 
-4. **RESOLVED — Mid-run SDR glitches in WSPR can spin forever without
+4. **PARTIALLY RESOLVED — Mid-run SDR glitches in WSPR can spin forever without
    reinitializing the device.**
    [`src/neo_wspr/wspr/capture.py`](src/neo_wspr/wspr/capture.py) now closes
    and reopens the RTL-SDR handle whenever a per-band capture raises,
@@ -60,6 +60,12 @@ exhausted.
    in a row, at which point the capture loop gives up rather than looping
    forever reopening a permanently dead device (the process then exits per
    item 3's non-zero-exit handling, once that is also addressed).
+
+> **Correction to items 3 and 4:** both fixes only cover errors raised in the
+> capture loop itself. With asynchronous capture, the normal path, a read error
+> is raised in the reader thread and is lost, so the device is not reopened and
+> the process does not exit non-zero. See
+> [WSPR known problems](docs/wspr.md#known-problems), problem 5.
 
 ## High — unbounded on-disk growth
 
@@ -137,6 +143,9 @@ exhausted.
 
 ## Recommended priority order
 
+Items 3 and 4 below were marked done before the correction above and are only
+partly done.
+
 1. ~~Make the APRS capture loop detect dead subprocesses (`rtl_fm`, Direwolf)
    and either restart the subsystem or exit non-zero so systemd can
    remediate the service (#1-2).~~ Done — see #1-2. ~~Make WSPR capture exit
@@ -153,8 +162,9 @@ exhausted.
 
 ## Bottom line
 
-All 11 findings above are now resolved: silent degradation in APRS/WSPR is
-detected and either self-heals or exits non-zero for `Restart=on-failure`,
+Findings 3 and 4 remain open for WSPR's asynchronous capture path (see the
+correction above). The other 9 findings are resolved: silent degradation in
+APRS is detected and either self-heals or exits non-zero for `Restart=on-failure`,
 JSONL/log artifacts rotate instead of growing without bound, and free disk
 space plus WSPR upload-queue depth are surfaced as diagnostics health
 signals. This document is kept as a record of the audit and the fixes

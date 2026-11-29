@@ -15,6 +15,7 @@ All notable changes to this project will be documented in this file.
 - Detection of stalled APRS-IS connections: after 90 seconds without server data the connection is aborted, discarding undelivered data, and reopened.
 
 ### Changed
+- WSPR mode is marked experimental: it does not currently work end to end. The problems are listed in `docs/wspr.md`, and WSPR commands print a warning.
 - `neo-rx` is now the only APRS-IS client; Direwolf is used purely as a modem, during listening and during the setup hardware probe.
 - Forwarded packets use the `qAO` q construct for receive-only iGates instead of `qAR`.
 - `software_tocall` now applies to the beacon only; packets heard on RF are no longer rewritten.

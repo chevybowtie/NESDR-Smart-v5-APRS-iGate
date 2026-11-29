@@ -1,3 +1,100 @@
+# WSPR
+
+> **Status: experimental. WSPR mode does not currently work end to end.** It
+> cannot be relied on to decode, upload, scan, or calibrate. The problems are
+> listed below. The rest of this document is the original feature plan and
+> describes intended behaviour, not necessarily what the code does today.
+
+## Known problems
+
+Checked against the code in November 2026. "Reproduced" means the failure was
+triggered with simulated input or fake hardware; nothing here was tested with a
+live radio signal or a real upload to WSPRnet.
+
+### Blocking
+
+| # | Problem | Where | How we know |
+|---|---------|-------|-------------|
+| 1 | **Decoder output is never parsed.** The parser expects `YYYY-MM-DD HH:MM:SS freq call grid snr`; `wsprd` prints `time snr dt freq(MHz) drift message`. Zero spots result. | `wspr/decoder.py`, `WsprDecoder._parse_line` | Reproduced: the bundled `wsprd` decoded a `wsprsim` signal and the parser returned nothing |
+| 2 | **Decoder input is the wrong format.** Raw 16-bit IQ at 1.2 Msps is written to a file named `.c2`. A `.c2` file has a header followed by 45,000 float IQ pairs at 375 sps, so samples must be downsampled and converted. | `wspr/capture.py`, `_encode_iq_samples`; `wspr/decoder.py`, `run_wsprd_subprocess` | From the file formats |
+| 3 | **`scan` captures nothing.** It runs `wsprd` with no arguments, which only prints usage. Every band reports zero decodes. | `commands/scan.py` | Code and `wsprd` usage |
+| 4 | **`upload`, `diagnostics`, and `calibrate` read the wrong files.** `listen` writes spots and the upload queue under `wspr/runs/<label>/`; the other commands read from `wspr/`. | `commands/listen.py` and the other commands | Reproduced |
+| 5 | **A failed SDR goes unnoticed.** With asynchronous capture (the normal path), a read error ends the reader thread silently. The loop waits out the slot, resets its failure count, and neither reopens the device nor exits non-zero. | `wspr/capture.py`, `_capture_loop` | Reproduced |
+
+### Frequencies
+
+Several dial frequencies in the code are wrong. The correct values are from
+[WSJT-X's frequency table](https://raw.githubusercontent.com/WSJTX/wsjtx/master/models/FrequencyList.cpp).
+
+| Band | `listen`, `calibrate`, and default capture list | `scan` default list | Correct dial frequency (Hz) |
+|------|------|------|------|
+| 80m | 3,594,000 | 3,572,000 | 3,568,600 |
+| 40m | 7,038,600 | 7,080,000 | 7,038,600 |
+| 30m | 10,140,200 | not scanned | 10,138,700 |
+| 20m | 14,095,600 | 14,080,000 | 14,095,600 |
+| 10m | 28,124,600 | not scanned | 28,124,600 |
+| 6m | 50,294,800 | 50,294,800 | 50,293,000 (IARU Regions 2 and 3) |
+| 2m | 144,489,000 | 144,489,000 | 144,489,000 |
+| 70cm | 432,500,000 | 432,500,000 | 432,300,000 |
+
+The upconverter heuristic in `wspr/diagnostics.py` compares against its own
+list of nominal frequencies, which does not match these, omits 6m, 2m, and
+70cm, and takes one median across all bands, so its recommendation is
+unreliable.
+
+### Upload
+
+- `commands/upload.py` calls `send_heartbeat()` with an argument it does not
+  accept, then reports `heartbeat_sent` anyway. The CLI has no `--heartbeat`
+  option, so this path cannot currently be reached from the command line.
+- Any non-empty HTTP 200 response counts as success, including a rejection, and
+  the spot is removed from the queue.
+- `listen` only queues spots; nothing uploads them automatically, and
+  `wspr_auto_upload` is not used.
+- `drain()` rewrites the queue file, so spots appended by a running listener
+  during an upload would be lost once problem 4 is fixed.
+- Spots with missing metadata stay in the queue indefinitely.
+
+### Calibration
+
+- The estimate subtracts one dial frequency from the median of all decoded
+  signal frequencies, across all bands. Signal frequencies include an audio
+  offset, so the resulting PPM value is not meaningful.
+- The suggested `ppm_correction` would have no effect: WSPR capture ignores it.
+
+### Capture
+
+- Tuner gain is fixed at 35 dB, and `gain`, `ppm_correction`, and device
+  selection are ignored; the first device is always used.
+- IQ conversion is done sample by sample in Python: about 0.74 s of CPU per
+  second of audio on an x86-64 development machine, and about 570 MB of memory
+  per two-minute slot. A Raspberry Pi is unlikely to keep up.
+- The bundled `wsprd` is an x86-64 binary and is preferred over a system
+  install, so decoding would fail on ARM. `scripts/install_wsprd.sh` still
+  installs to the removed `src/neo_rx/` path.
+- If the RTL-SDR library cannot be imported, a stand-in meant for tests is
+  installed, which turns a clear import error into a confusing one.
+
+### Command line
+
+| Command or option | Behaviour |
+|-------------------|-----------|
+| `calibrate --band` | Rejected by the parser, although the code would read it |
+| `upload --heartbeat` | Rejected by the parser |
+| `calibrate --samples` | Described as IQ samples; actually expects a spots JSON-lines file |
+| `listen --duration`, `scan --schedule`, `upload --input` | Accepted and ignored |
+| `diagnostics --band`, `diagnostics --verbose` | Accepted and ignored |
+| `--device-id` | Accepted and ignored |
+| `listen --band` with an unknown value | Silently monitors 20m |
+| `setup` | There is no setup wizard; it runs diagnostics |
+
+### Tests
+
+The tests pass because they use the invented decoder output format and fake
+hardware. Passing tests say nothing about whether WSPR mode works.
+
+---
+
 # WSPR Feature Plan
 
 This document outlines the feature plan for adding WSPR (Weak Signal
@@ -211,6 +308,9 @@ exceptions without digging through debug logs.
 - JSON output tests: `--scan --json`, `--upload --json` format validation.
 
 ## Milestones
+
+> Historical record. "Completed" here means the code was written; see
+> [Known problems](#known-problems) for what does not work.
 
 M1: RFC + config schema + telemetry publisher abstraction + docs (1–2 days) ✓
 

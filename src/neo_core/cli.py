@@ -10,6 +10,11 @@ from neo_core.rotation import build_weekly_rotating_handler, resolve_retention_w
 # this environment variable. See HARDENING.md item 7.
 LOG_RETENTION_ENV_VAR = "NEO_RX_LOG_RETENTION_WEEKS"
 
+WSPR_EXPERIMENTAL_WARNING = (
+    "WARNING: WSPR mode is experimental and does not currently work end to end. "
+    "See the known problems in docs/wspr.md."
+)
+
 
 def _add_common_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--device-id", help="Select SDR device by serial or index")
@@ -105,7 +110,11 @@ def build_parser() -> argparse.ArgumentParser:
     _add_common_flags(aprs_find)
 
     # WSPR subcommands
-    wspr = subparsers.add_parser("wspr", help="WSPR mode commands")
+    wspr = subparsers.add_parser(
+        "wspr",
+        help="WSPR mode commands (experimental)",
+        description=WSPR_EXPERIMENTAL_WARNING,
+    )
     wspr_sub = wspr.add_subparsers(dest="verb", required=True)
 
     wspr_setup = wspr_sub.add_parser("setup", help="Run WSPR setup wizard")
@@ -307,6 +316,9 @@ def main(argv: list[str] | None = None) -> int:
         else:
             parser.error("Unknown APRS verb")
     elif args.mode == "wspr":
+        if args.verb != "find-devices":
+            # On stderr, so that --json output on stdout is unaffected.
+            print(WSPR_EXPERIMENTAL_WARNING, file=sys.stderr)
         if args.verb == "setup":
             # No dedicated WSPR setup wizard yet; keep existing diagnostics mapping
             from neo_wspr.commands.diagnostics import run_diagnostics  # type: ignore[import]

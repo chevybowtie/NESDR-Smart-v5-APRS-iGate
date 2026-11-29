@@ -1,11 +1,11 @@
 # Neo-RX
 
-Multi-mode command-line utility for turning an SDR (for example a NESDR Smart v5 RTL-SDR) into a turn-key APRS iGate, WSPR monitor, or ADS-B aircraft tracker.
+Multi-mode command-line utility for turning an SDR (for example a NESDR Smart v5 RTL-SDR) into a turn-key APRS iGate or ADS-B aircraft tracker, with experimental WSPR support.
 
 Features:
 
 - **APRS iGate**: Receive-only APRS with APRS-IS uplink, using Direwolf as the modem
-- **WSPR monitoring**: Multi-band propagation tracking with WSPRnet integration
+- **WSPR monitoring (experimental, not yet working)**: Multi-band propagation tracking with WSPRnet integration; see [known problems](docs/wspr.md#known-problems)
 - **ADS-B monitoring**: Aircraft tracking with optional ADS-B Exchange reporting
 - **Concurrent operation**: Run APRS, WSPR, and ADS-B simultaneously on different SDRs
 - **Config layering**: Multi-file configuration with precedence (defaults < mode < env < CLI)
@@ -19,7 +19,7 @@ Features:
 - Direwolf packet modem installed and on `PATH`
   - `rtl_fm`, `rtl_test`, and `direwolf` binaries must be callable
 - (Optional) `sox` for Direwolf audio tooling (installed automatically with the `direwolf` extra)
-- (Optional) WSPR decoding (bundled with the `wspr` extra)
+- (Optional) WSPR decoding, experimental (bundled with the `wspr` extra)
 
 On Debian- or Ubuntu-based systems you can install the radio tools and Direwolf with:
 
@@ -33,11 +33,12 @@ Add `sox` if you want the optional audio helpers:
 sudo apt install sox
 ```
 
-### WSPR Support
+### WSPR Support (experimental)
 
-WSPR decoding is supported via the bundled `wsprd` binary (from WSJT-X). No additional installation is required beyond the Python dependencies.
+> **WSPR mode does not currently work end to end.** See
+> [known problems](docs/wspr.md#known-problems) before using it.
 
-The WSPR feature uses the bundled `wsprd` for IQ data decoding.
+The package includes a `wsprd` binary (from WSJT-X) built for x86-64.
 
 ## Quick install (recommended)
 
@@ -287,15 +288,19 @@ You can also set the log level via the `NEO_RX_LOG_LEVEL` environment variable:
 NEO_RX_LOG_LEVEL=debug neo-rx aprs listen
 ```
 
-## 7. WSPR Monitoring (optional)
+## 7. WSPR Monitoring (experimental)
 
-If you installed WSPR support, you can monitor WSPR bands for propagation reports:
+> **WSPR mode does not currently work end to end:** decoded signals are not
+> turned into spots, and `scan` and `upload` do not work. The description below
+> is the intended behaviour. See [known problems](docs/wspr.md#known-problems).
+
+If you installed WSPR support, the monitor is started with:
 
 ```bash
 neo-rx wspr listen
 ```
 
-The WSPR monitor will:
+The WSPR monitor is intended to:
 
 1. Cycle through WSPR bands (80m, 40m, 20m, 30m, 10m, 6m, 2m, 70cm) with 2-minute intervals
 2. Capture IQ samples from the RTL-SDR
@@ -313,10 +318,10 @@ neo-rx wspr listen [--band 20m] [--instance-id wspr-1]
 neo-rx wspr scan
 
 # Calibrate frequency correction
-neo-rx wspr calibrate [--samples path/to/iq.wav]
+neo-rx wspr calibrate [--samples path/to/wspr_spots.jsonl]
 
 # Upload queued spots to WSPRnet
-neo-rx wspr upload [--heartbeat] [--json]
+neo-rx wspr upload [--json]
 
 # WSPR diagnostics (upconverter detection)
 neo-rx wspr diagnostics [--band 20m]
@@ -326,7 +331,6 @@ Useful flags:
 
 - `--band {80m,40m,30m,20m,10m,6m,2m,70cm}` to monitor a single band
 - `--instance-id NAME` to isolate data/logs for concurrent runs
-- `--device-id SERIAL` to select a specific RTL-SDR device
 - `--config PATH` to point at an alternate configuration file
 
 WSPR data is stored beneath `~/.local/share/neo-rx/wspr/` by default (or `~/.local/share/neo-rx/instances/<id>/wspr/` when using `--instance-id`). Each listen run creates a timestamped or instance-labeled directory under `wspr/runs/` for spots and upload queue.
@@ -353,8 +357,6 @@ When `uploader_enabled = true`, `neo-rx wspr` will also start writing an enriche
 `neo-rx wspr upload --json` drains the queue and reports `attempted`, `succeeded`,
 `failed`, and a `last_error` string so automation can react to stalled queues.
 Each upload uses the rtlsdr-wsprd HTTPS GET contract (same params as `function=wspr`).
-Pair it with `--heartbeat` to emit a `wsprstat` ping whenever a drain cycle
-produces no successful uploads.
 
 Uploader logs live under `~/.local/share/neo-rx/logs/wspr/` (or per-instance when using `--instance-id`); set
 `NEO_RX_LOG_LEVEL=DEBUG` to watch each attempt/heartbeat in real time, and see
