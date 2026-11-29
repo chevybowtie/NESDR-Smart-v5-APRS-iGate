@@ -14,8 +14,8 @@ def test_aprs_listen_defaults() -> None:
 
     assert args.mode == "aprs"
     assert args.verb == "listen"
-    assert args.kiss_host == "127.0.0.1"
-    assert args.kiss_port == 8001
+    assert args.kiss_host is None  # taken from the configuration
+    assert args.kiss_port is None
     assert args.once is False
     assert args.no_aprsis is False
     assert args.frequency_hz is None
@@ -98,7 +98,7 @@ def test_aprs_diagnostics_parses_endpoint_and_output_flags() -> None:
     [
         ("setup", []),
         ("listen", ["--band", "20m", "--duration", "30"]),
-        ("scan", ["--schedule", "/tmp/schedule.toml"]),
+        ("scan", ["--json"]),
         ("calibrate", ["--samples", "/tmp/samples.iq"]),
         ("upload", ["--input", "/tmp/spots"]),
         ("diagnostics", ["--band", "20m"]),

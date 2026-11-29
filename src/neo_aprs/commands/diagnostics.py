@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, cast, TYPE_CHECKING, Literal
 
+from neo_core.radio.device import find_device_index
 from neo_core import config as config_module
 from neo_core.config import StationConfig
 from neo_core.diagnostics_helpers import check_disk_space, probe_tcp_endpoint
@@ -85,8 +86,14 @@ def run_diagnostics(args: Namespace) -> int:
     sections.append(_check_environment())
     config_section, station_config = _check_config(config_path)
     sections.append(config_section)
-    sections.append(_check_sdr())
-    sections.append(_check_direwolf(station_config))
+    sections.append(_check_sdr(getattr(args, "device_id", None)))
+    sections.append(
+        _check_direwolf(
+            station_config,
+            host=getattr(args, "kiss_host", None),
+            port=getattr(args, "kiss_port", None),
+        )
+    )
     sections.append(_check_aprs_is(station_config))
     sections.append(_check_disk_space())
 
@@ -106,13 +113,8 @@ def run_diagnostics(args: Namespace) -> int:
         indent = 2 if getattr(args, "verbose", False) else None
         print(json.dumps(report, indent=indent, default=_json_default))
     else:
-        # Determine color preference: CLI flags override auto-detection.
-        if getattr(args, "color", False):
-            color_enabled = True
-        elif getattr(args, "no_color", False):
-            color_enabled = False
-        else:
-            color_enabled = supports_color()
+        # Off for --no-color, NO_COLOR, and output that is not a terminal.
+        color_enabled = not getattr(args, "no_color", False) and supports_color()
 
         logger.info("neo-rx diagnostics v%s", _package_version())
         _print_text_report(
@@ -192,7 +194,8 @@ def _check_config(config_path: Path) -> tuple[Section, StationConfig | None]:
     return section, config
 
 
-def _check_sdr() -> Section:
+def _check_sdr(device: str | None = None) -> Section:
+    """Look for RTL-SDR devices, and for ``device`` in particular if given."""
     _prepare_rtlsdr()
     try:
         from rtlsdr import RtlSdr  # type: ignore[import]
@@ -211,6 +214,24 @@ def _check_sdr() -> Section:
     # and instead require instantiation to probe device presence. Try the
     # class helpers first, and fall back to attempting to open device 0.
     details: dict[str, Any] = {}
+
+    # A particular device is found by its serial number or index, without
+    # opening it. pyrtlsdr lists serial numbers but may not offer a count.
+    list_serials = getattr(rtl_sdr_cls, "get_device_serial_addresses", None)
+    if device is not None and callable(list_serials):
+        try:
+            serials = [
+                s.decode() if isinstance(s, bytes) else str(s) for s in list_serials()
+            ]
+        except Exception as exc:  # pragma: no cover - hardware specific failures
+            return Section(
+                "SDR",
+                "error",
+                f"Failed to query RTL-SDR devices: {exc}",
+                {"error": str(exc)},
+            )
+        details = {"device_count": len(serials), "serials": serials}
+        return _selected_device_section(device, len(serials), details)
 
     # Primary path: class-level helpers
     if hasattr(rtl_sdr_cls, "get_device_count") and callable(
@@ -247,10 +268,14 @@ def _check_sdr() -> Section:
     try:
         # Some RtlSdr implementations accept device_index as a kwarg,
         # others accept it positionally. Try both styles.
-        try:
-            sdr_inst = rtl_sdr_cls(device_index=0)  # type: ignore[call-arg]
-        except TypeError:
-            sdr_inst = rtl_sdr_cls(0)  # type: ignore[call-arg]
+        if device is not None and not device.isdecimal():
+            sdr_inst = rtl_sdr_cls(serial_number=device)  # type: ignore[call-arg]
+        else:
+            index = int(device or 0)
+            try:
+                sdr_inst = rtl_sdr_cls(device_index=index)  # type: ignore[call-arg]
+            except TypeError:
+                sdr_inst = rtl_sdr_cls(index)  # type: ignore[call-arg]
     except Exception as exc:  # pragma: no cover - best effort to probe
         # If we can't instantiate, treat it as a warning rather than a
         # hard error — the environment may still be fine for rtl_fm usage.
@@ -286,8 +311,31 @@ def _check_sdr() -> Section:
     return Section("SDR", "ok", "Detected at least 1 RTL-SDR device", details)
 
 
-def _check_direwolf(config: StationConfig | None) -> Section:
-    if config is None:
+def _selected_device_section(
+    device: str, device_count: int, details: dict[str, Any]
+) -> Section:
+    """Report whether the requested device is among those present."""
+    index = find_device_index(device, device_count, lambda: details.get("serials", []))
+    details["requested_device"] = device
+    if index is None:
+        return Section(
+            "SDR",
+            "error",
+            f"RTL-SDR {device!r} not found ({device_count} device(s) present)",
+            details,
+        )
+    details["device_index"] = index
+    return Section("SDR", "ok", f"RTL-SDR {device!r} found at index {index}", details)
+
+
+def _check_direwolf(
+    config: StationConfig | None,
+    *,
+    host: str | None = None,
+    port: int | None = None,
+) -> Section:
+    """Check the KISS connection; ``host`` and ``port`` override the config."""
+    if config is None and host is None and port is None:
         return Section(
             "Direwolf",
             "warning",
@@ -295,7 +343,10 @@ def _check_direwolf(config: StationConfig | None) -> Section:
             {},
         )
 
-    host, port = config.kiss_host, config.kiss_port
+    if host is None:
+        host = config.kiss_host if config else "127.0.0.1"
+    if port is None:
+        port = config.kiss_port if config else 8001
     # If the direwolf binary isn't present, avoid attempting network checks
     # and give a clearer message that Direwolf must be installed/started by
     # the `listen` command.

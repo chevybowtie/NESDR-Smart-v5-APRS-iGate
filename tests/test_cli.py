@@ -555,12 +555,12 @@ def test_diagnostics_command_json(tmp_path, monkeypatch, capsys) -> None:
     monkeypatch.setattr(
         diag,
         "_check_sdr",
-        lambda: diag.Section("SDR", "ok", "mock", {}),
+        lambda *_: diag.Section("SDR", "ok", "mock", {}),
     )
     monkeypatch.setattr(
         diag,
         "_check_direwolf",
-        lambda *_: diag.Section("Direwolf", "warning", "mock", {}),
+        lambda *_, **__: diag.Section("Direwolf", "warning", "mock", {}),
     )
     monkeypatch.setattr(
         diag,

@@ -5,11 +5,14 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Upgrade notes
+- Options that did nothing are now rejected, so remove them from scripts and service files: `--device-id` on `adsb listen`, `adsb setup`, `find-devices`, and WSPR commands other than `listen`; `--config` on `find-devices` and `adsb diagnostics`; `--json` on `setup` and `listen` commands (`wspr setup`, which runs diagnostics, keeps it); and `wspr scan --schedule`.
 - If `latitude` and `longitude` are set under `[station]`, `neo-rx aprs listen` now publishes that position to APRS-IS itself. Remove them to disable the beacon.
 - Direwolf's APRS-IS settings (`IG*`, `IBEACON`, `sendto=IG` beacons) in an existing `direwolf.conf` are ignored by `neo-rx`, including any beacon interval or symbol set there. They can be deleted. Running Direwolf separately with them still uploads on its own.
 - Check `[upconverter] enabled` in `config.toml`: earlier versions of `aprs setup` could switch it on unintentionally.
 
 ### Added
+- `--device-id` selects the RTL-SDR by serial number or index in `aprs listen` and `wspr listen`, and for the hardware checks in `aprs setup`, `aprs diagnostics`, and `adsb diagnostics`.
+- `wspr listen --duration`, `wspr upload --input`, `wspr diagnostics --band` and `--verbose`, and `wspr calibrate --json` now work. `wspr diagnostics` also reports the configuration, and fails if the `--config` file cannot be loaded.
 - APRS-IS position beacon with the registered tocall `APNEO1` (override with `software_tocall`), sent after 30 seconds and then every 30 minutes.
 - APRS iGate filtering: packets with `TCPIP`, `TCPXX`, `NOGATE`, or `RFONLY` in the header, and queries, are not forwarded; third-party packets are unwrapped first. Blocked packets are logged and counted as `filtered`.
 - Detection of stalled APRS-IS connections: after 90 seconds without server data the connection is aborted, discarding undelivered data, and reopened.
@@ -30,6 +33,9 @@ All notable changes to this project will be documented in this file.
 - ADS-B MQTT messages and the aircraft log include an `on_ground` field.
 
 ### Fixed
+- `--kiss-host` and `--kiss-port` override the configured KISS address in `aprs listen` and `aprs diagnostics`.
+- `wspr listen --band` with an unknown band is an error instead of silently monitoring 20m.
+- `aprs listen` reports why audio capture stopped, such as `rtl_fm` not finding the SDR.
 - ADS-B and WSPR listeners shut down cleanly on `kill` or `systemctl stop`, restoring the terminal.
 - MQTT messages that the client library reports as unsent are queued, or kept in the queue, instead of being lost.
 - KISS frames are read with the port and command in the correct halves of the type byte; unknown commands no longer crash the listener, and repeated frame delimiters no longer drop a frame.

@@ -203,7 +203,7 @@ def test_receive_only_run_sends_nothing(harness: ListenerHarness) -> None:
 def test_run_aborts_if_modem_only_config_cannot_be_made(
     harness: ListenerHarness, monkeypatch, no_aprsis: bool
 ) -> None:
-    def fail(*_: object) -> Path:
+    def fail(*_: object, **__: object) -> Path:
         raise OSError("disk full")
 
     monkeypatch.setattr(listen, "write_modem_only_config", fail)

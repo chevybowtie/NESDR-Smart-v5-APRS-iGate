@@ -29,6 +29,7 @@ def run_diagnostics_cmd(args: Namespace) -> int:
     report = run_diagnostics(
         check_adsbexchange=check_adsbexchange,
         json_path=json_path,
+        device=getattr(args, "device_id", None),
     )
 
     if output_json:

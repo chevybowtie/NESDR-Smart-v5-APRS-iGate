@@ -27,17 +27,36 @@ def disable_igate(config_text: str) -> str:
     return "".join(kept)
 
 
-def write_modem_only_config(source: Path, target_dir: Path) -> Path:
+def set_kiss_port(config_text: str, port: int) -> str:
+    """Return ``config_text`` with ``port`` as its only KISS TCP port."""
+    kept = [
+        line
+        for line in config_text.splitlines(keepends=True)
+        if line.split()[:1] == [] or line.split()[0].upper() != "KISSPORT"
+    ]
+    if kept and not kept[-1].endswith("\n"):
+        kept[-1] += "\n"
+    # "KISSPORT 0" also closes Direwolf's default port, 8001, which another
+    # listener may be using.
+    return "".join(kept) + f"KISSPORT 0\nKISSPORT {port}\n"
+
+
+def write_modem_only_config(
+    source: Path, target_dir: Path, *, kiss_port: int | None = None
+) -> Path:
     """Write a copy of ``source`` with APRS-IS disabled and return its path.
 
     neo-rx is the only APRS-IS client, so Direwolf must act purely as a modem.
+    ``kiss_port``, if given, replaces the configured KISS port.
     ``target_dir`` is created if necessary. Raises ``OSError`` if the source
     cannot be read or the copy written.
     """
-    text = source.read_text(encoding="utf-8", errors="surrogateescape")
+    text = disable_igate(source.read_text(encoding="utf-8", errors="surrogateescape"))
+    if kiss_port is not None:
+        text = set_kiss_port(text, kiss_port)
     target_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     target = target_dir / "direwolf.conf"
-    target.write_text(disable_igate(text), encoding="utf-8", errors="surrogateescape")
+    target.write_text(text, encoding="utf-8", errors="surrogateescape")
     return target
 
 

@@ -14,6 +14,7 @@ from queue import Queue
 from neo_core import config as config_module
 from neo_core.signals import shutdown_signals
 from neo_core.term import start_keyboard_listener, process_commands
+from neo_wspr.wspr.bands import BAND_DIAL_HZ, unknown_band_message
 from datetime import datetime, timezone
 
 LOG = logging.getLogger(__name__)
@@ -21,6 +22,11 @@ LOG = logging.getLogger(__name__)
 
 def run_listen(args: Namespace) -> int:
     """Start WSPR monitoring loop: capture → decode → upload."""
+    selected_band = getattr(args, "band", None)
+    if selected_band and selected_band not in BAND_DIAL_HZ:
+        LOG.error(unknown_band_message(selected_band))
+        return 1
+
     cfg_path = getattr(args, "config", None)
     cfg = None
     try:
@@ -69,20 +75,8 @@ def run_listen(args: Namespace) -> int:
         LOG.info("WSPR uploader queue enabled: %s", queue_path)
 
     # Handle band selection
-    band_mapping = {
-        "80m": 3_594_000,
-        "40m": 7_038_600,
-        "30m": 10_140_200,
-        "20m": 14_095_600,
-        "10m": 28_124_600,
-        "6m": 50_294_800,
-        "2m": 144_489_000,
-        "70cm": 432_500_000,
-    }
-
-    selected_band = getattr(args, "band", None)
     if selected_band:
-        bands = [band_mapping.get(selected_band, 14_095_600)]
+        bands = [BAND_DIAL_HZ[selected_band]]
         LOG.info("Monitoring only %s band (%s Hz)", selected_band, bands[0])
     else:
         bands = getattr(cfg, "wspr_bands_hz", None) if cfg else None
@@ -102,6 +96,7 @@ def run_listen(args: Namespace) -> int:
         upconverter_offset_hz=upconverter_offset,
         station_config=cfg,
         uploader=uploader,
+        device=getattr(args, "device_id", None),
     )
 
     # Minimal keyboard listener for interactive commands
@@ -152,10 +147,16 @@ def run_listen(args: Namespace) -> int:
         "s": _emit_wspr_summary,
     }
 
+    run_seconds = getattr(args, "duration", None)
+
     with shutdown_signals(stop_event):
         try:
             capture.start()
+            deadline = None if run_seconds is None else time.monotonic() + run_seconds
             while capture.is_running() and not stop_event.is_set():
+                if deadline is not None and time.monotonic() >= deadline:
+                    LOG.info("Run duration of %d s reached; stopping", run_seconds)
+                    break
                 time.sleep(1)
                 process_commands(command_queue, commands)
         except KeyboardInterrupt:

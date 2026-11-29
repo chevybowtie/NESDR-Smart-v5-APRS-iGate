@@ -98,8 +98,6 @@ class TestAdsbCli:
             [
                 "adsb",
                 "listen",
-                "--device-id",
-                "12345",
                 "--instance-id",
                 "adsb-1",
                 "--config",
@@ -110,7 +108,6 @@ class TestAdsbCli:
                 "debug",
             ]
         )
-        assert args.device_id == "12345"
         assert args.instance_id == "adsb-1"
         assert args.config == "/custom/config.toml"
         assert args.data_dir == "/custom/data"

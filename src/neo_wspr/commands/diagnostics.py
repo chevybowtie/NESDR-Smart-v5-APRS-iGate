@@ -7,25 +7,31 @@ from __future__ import annotations
 
 import logging
 from argparse import Namespace
+from typing import Any
 
 from neo_core import config as config_module
 from neo_core.diagnostics_helpers import check_disk_space, check_queue_depth
+from neo_wspr.wspr.bands import BAND_DIAL_HZ, unknown_band_message
 
 LOG = logging.getLogger(__name__)
 
 
 def run_diagnostics(args: Namespace) -> int:
     """Run WSPR-specific diagnostics (upconverter detection)."""
-    cfg_path = getattr(args, "config", None)
-    try:
-        if cfg_path:
-            config_module.load_config(cfg_path)
-        else:
-            config_module.load_config()
-    except Exception:
-        LOG.debug("No configuration available")
+    band = getattr(args, "band", None)
+    if band and band not in BAND_DIAL_HZ:
+        LOG.error(unknown_band_message(band))
+        return 1
+
+    config_status, config_message, config_details = _check_config(
+        getattr(args, "config", None)
+    )
 
     LOG.info("Requested WSPR diagnostics")
+    if config_status == "ok":
+        LOG.info("Configuration: %s", config_message)
+    else:
+        LOG.warning("Configuration: %s", config_message)
     data_dir = config_module.get_mode_data_dir("wspr")
 
     from neo_wspr.wspr import diagnostics as wspr_diag
@@ -38,6 +44,9 @@ def run_diagnostics(args: Namespace) -> int:
         spots = load_spots_from_jsonl(spots_file)
     except Exception:
         LOG.debug("Failed to load spots for diagnostics; proceeding without spot data")
+    if band:
+        spots = [s for s in spots if s.get("dial_freq_hz") == BAND_DIAL_HZ[band]]
+        LOG.info("Analyzing %d spot(s) on %s", len(spots), band)
 
     hint = wspr_diag.detect_upconverter_hint(spots)
     LOG.info("Upconverter diagnostic: %s", hint)
@@ -65,6 +74,12 @@ def run_diagnostics(args: Namespace) -> int:
         import json
 
         result = {
+            "config": {
+                "status": config_status,
+                "message": config_message,
+                "details": config_details,
+            },
+            "band": band,
             "upconverter_hint": hint,
             "spots_analyzed": len(spots),
             "disk_space": {
@@ -80,7 +95,36 @@ def run_diagnostics(args: Namespace) -> int:
         }
         print(json.dumps(result, indent=2))
     else:
-        print(f"Disk space: {disk.message}")
-        print(f"Upload queue: {queue.message}")
+        verbose = getattr(args, "verbose", False)
+        for title, message, details in (
+            ("Configuration", config_message, config_details),
+            ("Disk space", disk.message, disk.details),
+            ("Upload queue", queue.message, queue.details),
+        ):
+            print(f"{title}: {message}")
+            if verbose:
+                for key, value in details.items():
+                    print(f"    {key}: {value}")
+        if verbose:
+            print(f"Spots file: {spots_file} ({len(spots)} spot(s) analyzed)")
 
-    return 1 if disk.status == "error" or queue.status == "error" else 0
+    statuses = (config_status, disk.status, queue.status)
+    return 1 if "error" in statuses else 0
+
+
+def _check_config(cfg_path: str | None) -> tuple[str, str, dict[str, Any]]:
+    """Return the status, message, and details of the configuration.
+
+    A file named with ``--config`` that cannot be used is an error; having no
+    usable default configuration is only a warning.
+    """
+    path = config_module.resolve_config_path(cfg_path)
+    details: dict[str, Any] = {"path": str(path)}
+    try:
+        config = config_module.load_config(path)
+    except Exception as exc:
+        status = "error" if cfg_path else "warning"
+        return status, f"Cannot load {path}: {exc}", details
+    details["grid"] = config.wspr_grid
+    details["uploader_enabled"] = config.wspr_uploader_enabled
+    return "ok", f"Loaded {path}", details

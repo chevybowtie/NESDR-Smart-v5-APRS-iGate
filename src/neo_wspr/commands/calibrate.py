@@ -5,11 +5,13 @@ Estimates PPM offset from decoded spots.
 
 from __future__ import annotations
 
+import json
 import logging
 from argparse import Namespace
 from pathlib import Path
 
 from neo_core import config as config_module
+from neo_wspr.wspr.bands import BAND_DIAL_HZ
 
 LOG = logging.getLogger(__name__)
 
@@ -50,17 +52,7 @@ def run_calibrate(args: Namespace) -> int:
     expected_freq = None
     band_str = getattr(args, "band", None)
     if band_str:
-        band_mapping = {
-            "80m": 3_594_000,
-            "40m": 7_038_600,
-            "30m": 10_140_200,
-            "20m": 14_095_600,
-            "10m": 28_124_600,
-            "6m": 50_294_800,
-            "2m": 144_489_000,
-            "70cm": 432_500_000,
-        }
-        expected_freq = band_mapping.get(band_str)
+        expected_freq = BAND_DIAL_HZ.get(band_str)
     elif cfg and getattr(cfg, "wspr_bands_hz", None):
         expected_freq = cfg.wspr_bands_hz[0]
 
@@ -84,5 +76,8 @@ def run_calibrate(args: Namespace) -> int:
     LOG.info(
         "To apply this correction, add ppm_correction = %.3f to your config.toml", ppm
     )
+
+    if getattr(args, "json", False):
+        print(json.dumps(result, indent=2))
 
     return 0

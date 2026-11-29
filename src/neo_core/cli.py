@@ -15,10 +15,44 @@ WSPR_EXPERIMENTAL_WARNING = (
 )
 
 
-def _add_common_flags(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--device-id", help="Select SDR device by serial or index")
+def _non_empty(value: str) -> str:
+    if not value.strip():
+        raise argparse.ArgumentTypeError("must not be empty")
+    return value.strip()
+
+
+def _positive_int(value: str) -> int:
+    number = int(value)
+    if number <= 0:
+        raise argparse.ArgumentTypeError("must be greater than zero")
+    return number
+
+
+def _port(value: str) -> int:
+    number = int(value)
+    if not 1 <= number <= 65535:
+        raise argparse.ArgumentTypeError("must be between 1 and 65535")
+    return number
+
+
+def _add_common_flags(
+    p: argparse.ArgumentParser,
+    *,
+    device: str | None = None,
+    config: bool = True,
+    json_output: bool = False,
+) -> None:
+    """Add the options shared between commands.
+
+    A command is given only the options it acts on: ``device`` is the help text
+    for ``--device-id`` if the command uses an SDR, and ``config`` and
+    ``json_output`` add ``--config`` and ``--json``.
+    """
+    if device:
+        p.add_argument("--device-id", metavar="ID", type=_non_empty, help=device)
     p.add_argument("--instance-id", help="Instance name for concurrent runs")
-    p.add_argument("--config", help="Path to mode config file")
+    if config:
+        p.add_argument("--config", help="Path to the configuration file")
     p.add_argument("--data-dir", help="Override base data directory")
     p.add_argument(
         "--log-level",
@@ -26,9 +60,20 @@ def _add_common_flags(p: argparse.ArgumentParser) -> None:
         help="Logging level",
     )
     p.add_argument("--no-color", action="store_true", help="Disable ANSI colors")
+    if json_output:
+        p.add_argument("--json", action="store_true", help="Print the results as JSON")
+
+
+def _add_kiss_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument(
-        "--json", action="store_true", help="Enable JSON output for diagnostics"
+        "--kiss-host", type=_non_empty, help="Override the configured KISS host"
     )
+    p.add_argument(
+        "--kiss-port", type=_port, help="Override the configured KISS TCP port"
+    )
+
+
+_DEVICE_HELP = "RTL-SDR to use: serial number or device index (default: 0)"
 
 
 def _add_aprs_commands(subparsers) -> None:
@@ -37,7 +82,10 @@ def _add_aprs_commands(subparsers) -> None:
     aprs_sub = aprs.add_subparsers(dest="verb", required=True)
 
     aprs_setup = aprs_sub.add_parser("setup", help="Run APRS setup wizard")
-    _add_common_flags(aprs_setup)
+    _add_common_flags(
+        aprs_setup,
+        device="RTL-SDR for the wizard's hardware check: serial number or index",
+    )
     aprs_setup.add_argument(
         "--reset",
         action="store_true",
@@ -55,13 +103,8 @@ def _add_aprs_commands(subparsers) -> None:
     )
 
     aprs_listen = aprs_sub.add_parser("listen", help="Run APRS iGate (KISS → APRS-IS)")
-    _add_common_flags(aprs_listen)
-    aprs_listen.add_argument(
-        "--kiss-host", help="Direwolf/KISS host", default="127.0.0.1"
-    )
-    aprs_listen.add_argument(
-        "--kiss-port", type=int, help="Direwolf/KISS TCP port", default=8001
-    )
+    _add_common_flags(aprs_listen, device=_DEVICE_HELP)
+    _add_kiss_flags(aprs_listen)
     aprs_listen.add_argument(
         "--once", action="store_true", help="Process a single frame and exit"
     )
@@ -82,13 +125,12 @@ def _add_aprs_commands(subparsers) -> None:
     )
 
     aprs_diag = aprs_sub.add_parser("diagnostics", help="Run APRS diagnostics")
-    _add_common_flags(aprs_diag)
-    aprs_diag.add_argument(
-        "--kiss-host", help="Direwolf/KISS host", default="127.0.0.1"
+    _add_common_flags(
+        aprs_diag,
+        device="Check that this RTL-SDR (serial number or index) is present",
+        json_output=True,
     )
-    aprs_diag.add_argument(
-        "--kiss-port", type=int, help="Direwolf/KISS TCP port", default=8001
-    )
+    _add_kiss_flags(aprs_diag)
     aprs_diag.add_argument(
         "--verbose", action="store_true", help="Show extended diagnostic information"
     )
@@ -96,7 +138,7 @@ def _add_aprs_commands(subparsers) -> None:
     aprs_find = aprs_sub.add_parser(
         "find-devices", help="List connected RTL-SDR devices and serial numbers"
     )
-    _add_common_flags(aprs_find)
+    _add_common_flags(aprs_find, config=False, json_output=True)
 
 
 def _add_wspr_commands(subparsers) -> None:
@@ -109,42 +151,48 @@ def _add_wspr_commands(subparsers) -> None:
     wspr_sub = wspr.add_subparsers(dest="verb", required=True)
 
     wspr_setup = wspr_sub.add_parser("setup", help="Run WSPR setup wizard")
-    _add_common_flags(wspr_setup)
+    _add_common_flags(wspr_setup, json_output=True)
 
     wspr_listen = wspr_sub.add_parser(
         "listen", help="Run WSPR capture → decode → upload loop"
     )
-    _add_common_flags(wspr_listen)
-    wspr_listen.add_argument("--band", help="Override first band (MHz)")
+    _add_common_flags(wspr_listen, device=_DEVICE_HELP)
     wspr_listen.add_argument(
-        "--duration", type=int, help="Optional run duration (seconds)"
+        "--band", help="Monitor one band only, e.g. 20m (80m to 70cm)"
+    )
+    wspr_listen.add_argument(
+        "--duration",
+        type=_positive_int,
+        metavar="SECONDS",
+        help="Stop after this many seconds",
     )
 
     wspr_scan = wspr_sub.add_parser("scan", help="Run multi-band scan schedule")
-    _add_common_flags(wspr_scan)
-    wspr_scan.add_argument("--schedule", help="Path to scan schedule file")
+    _add_common_flags(wspr_scan, json_output=True)
 
     wspr_cal = wspr_sub.add_parser("calibrate", help="Run PPM calibration")
-    _add_common_flags(wspr_cal)
-    wspr_cal.add_argument("--samples", help="Path to IQ samples for calibration")
+    _add_common_flags(wspr_cal, json_output=True)
+    wspr_cal.add_argument("--samples", help="Spots file (JSON lines) to calibrate from")
 
-    wspr_up = wspr_sub.add_parser(
-        "upload", help="Upload decoded spots from a directory"
+    wspr_up = wspr_sub.add_parser("upload", help="Upload queued spots to WSPRnet")
+    _add_common_flags(wspr_up, json_output=True)
+    wspr_up.add_argument(
+        "--input",
+        metavar="DIR",
+        help="Directory holding wspr_upload_queue.jsonl, such as a run directory",
     )
-    _add_common_flags(wspr_up)
-    wspr_up.add_argument("--input", help="Directory containing decoded spots")
 
     wspr_diag = wspr_sub.add_parser("diagnostics", help="Run WSPR diagnostics")
-    _add_common_flags(wspr_diag)
-    wspr_diag.add_argument("--band", help="Band to validate (MHz)")
+    _add_common_flags(wspr_diag, json_output=True)
+    wspr_diag.add_argument("--band", help="Analyze one band's spots only, e.g. 20m")
     wspr_diag.add_argument(
-        "--verbose", action="store_true", help="Show extended diagnostic information"
+        "--verbose", action="store_true", help="Show the details of each check"
     )
 
     wspr_find = wspr_sub.add_parser(
         "find-devices", help="List connected RTL-SDR devices and serial numbers"
     )
-    _add_common_flags(wspr_find)
+    _add_common_flags(wspr_find, config=False, json_output=True)
 
 
 def _add_adsb_commands(subparsers) -> None:
@@ -187,7 +235,12 @@ def _add_adsb_commands(subparsers) -> None:
     )
 
     adsb_diag = adsb_sub.add_parser("diagnostics", help="Run ADS-B diagnostics")
-    _add_common_flags(adsb_diag)
+    _add_common_flags(
+        adsb_diag,
+        device="Check this RTL-SDR (serial number or index) instead of the default",
+        config=False,
+        json_output=True,
+    )
     adsb_diag.add_argument(
         "--json-path",
         help="Path to dump1090 aircraft.json",
@@ -204,7 +257,7 @@ def _add_adsb_commands(subparsers) -> None:
     adsb_find = adsb_sub.add_parser(
         "find-devices", help="List connected RTL-SDR devices and serial numbers"
     )
-    _add_common_flags(adsb_find)
+    _add_common_flags(adsb_find, config=False, json_output=True)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -247,20 +300,6 @@ _COMMANDS: dict[tuple[str, str], tuple[str, str]] = {
 }
 
 
-# Commands that print a JSON document on stdout when given --json.
-_JSON_COMMANDS = {
-    ("aprs", "diagnostics"),
-    ("wspr", "setup"),
-    ("wspr", "scan"),
-    ("wspr", "upload"),
-    ("wspr", "diagnostics"),
-    ("adsb", "diagnostics"),
-    ("aprs", "find-devices"),
-    ("wspr", "find-devices"),
-    ("adsb", "find-devices"),
-}
-
-
 def main(argv: list[str] | None = None) -> int:
     """Run the ``neo-rx`` command line and return its exit status."""
     parser = build_parser()
@@ -268,7 +307,7 @@ def main(argv: list[str] | None = None) -> int:
 
     _apply_path_overrides(args)
     # Ensure logging is configured before delegating to subcommands
-    json_output = args.json and (args.mode, args.verb) in _JSON_COMMANDS
+    json_output = getattr(args, "json", False)
     _configure_logging(
         args.log_level,
         args.mode,

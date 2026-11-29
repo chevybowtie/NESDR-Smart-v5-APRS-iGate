@@ -10,7 +10,10 @@ How each mode gets data from the SDR.
 
 There is no shared SDR backend abstraction.
 
-Device selection is not implemented: `--device-id` is accepted but ignored, APRS
-uses device index 0, and WSPR opens the first device. To run several modes at
-once, assign devices in the ADS-B decoder's own configuration and check which
-dongle each mode opens.
+`--device-id` names an RTL-SDR by serial number or index; without it, APRS and
+WSPR use the first device. APRS passes the value to `rtl_fm -d`, and WSPR
+matches it the same way (`neo_core.radio.device`): a number below the device
+count is an index, otherwise an exact serial, a serial prefix, or a serial
+suffix. `aprs setup`, `aprs diagnostics`, and `adsb diagnostics` accept it for
+their hardware checks. The ADS-B decoder selects its SDR in its own
+configuration.

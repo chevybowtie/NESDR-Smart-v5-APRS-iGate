@@ -11,12 +11,12 @@ import tempfile
 import threading
 import time
 import wave
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from argparse import Namespace
 from pathlib import Path
 from queue import Empty, Queue
-from typing import Optional, overload
+from typing import Any, Optional, overload
 
 from neo_core import config as config_module
 from neo_core.signals import shutdown_signals
@@ -211,6 +211,8 @@ class _ListenSettings:
     station: config_module.StationConfig
     direwolf_conf: Path
     frequency_hz: float
+    device: str | None = None
+    kiss_port_override: int | None = None
 
 
 def _load_listen_settings(args: Namespace) -> _ListenSettings | None:
@@ -250,7 +252,28 @@ def _load_listen_settings(args: Namespace) -> _ListenSettings | None:
         return None
 
     logger.info("Listening center frequency: %.6f MHz", frequency_hz / 1_000_000)
-    return _ListenSettings(station_config, direwolf_conf, frequency_hz)
+
+    kiss_overrides: dict[str, Any] = {}
+    kiss_host = getattr(args, "kiss_host", None)
+    kiss_port = getattr(args, "kiss_port", None)
+    if kiss_host is not None:
+        kiss_overrides["kiss_host"] = kiss_host
+    if kiss_port is not None:
+        kiss_overrides["kiss_port"] = kiss_port
+    if kiss_overrides:
+        station_config = replace(station_config, **kiss_overrides)
+
+    device = getattr(args, "device_id", None)
+    if device is not None:
+        logger.info("Using RTL-SDR %s", device)
+
+    return _ListenSettings(
+        station_config,
+        direwolf_conf,
+        frequency_hz,
+        device=device,
+        kiss_port_override=kiss_port,
+    )
 
 
 class _AudioLevelMeter:
@@ -304,6 +327,7 @@ class _ModemPipeline:
     ) -> None:
         self._station = settings.station
         self._direwolf_conf = settings.direwolf_conf
+        self._kiss_port_override = settings.kiss_port_override
         self._runtime_dir = runtime_dir
         self._verbose = verbose
         self._stop_event = stop_event
@@ -312,7 +336,7 @@ class _ModemPipeline:
             sample_rate=AUDIO_SAMPLE_RATE,
             gain=settings.station.gain,
             ppm=settings.station.ppm_correction or 0,
-            device_index=0,
+            device=0 if settings.device is None else settings.device,
         )
         self._capture = RtlFmAudioCapture(self._rtl_config)
         self._recording: wave.Wave_write | None = None
@@ -383,7 +407,11 @@ class _ModemPipeline:
         # Direwolf is only the modem here; neo-rx alone talks to APRS-IS. The
         # copy is rewritten on each launch in case temporary files were purged.
         """Launch Direwolf on a modem-only copy of the user's configuration."""
-        modem_conf = write_modem_only_config(self._direwolf_conf, self._runtime_dir)
+        modem_conf = write_modem_only_config(
+            self._direwolf_conf,
+            self._runtime_dir,
+            kiss_port=self._kiss_port_override,
+        )
         return subprocess.Popen(
             [
                 "direwolf",
@@ -465,6 +493,8 @@ class _ModemPipeline:
         or is still worth retrying), False if the failure budget is
         exhausted and run_listen() should exit non-zero.
         """
+        # Say why, such as rtl_fm not finding the SDR, before restarting.
+        _report_audio_error(self.audio_errors)
         self._failures += 1
         if self._failures > _MAX_CONSECUTIVE_PIPELINE_FAILURES:
             logger.error(

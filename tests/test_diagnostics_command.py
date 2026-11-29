@@ -378,8 +378,10 @@ def test_run_diagnostics_json_includes_meta_and_summary(
 
     monkeypatch.setattr(diagnostics, "_check_environment", lambda: env_section)
     monkeypatch.setattr(diagnostics, "_check_config", lambda *_: (config_section, None))
-    monkeypatch.setattr(diagnostics, "_check_sdr", lambda: sdr_section)
-    monkeypatch.setattr(diagnostics, "_check_direwolf", lambda *_: direwolf_section)
+    monkeypatch.setattr(diagnostics, "_check_sdr", lambda *_: sdr_section)
+    monkeypatch.setattr(
+        diagnostics, "_check_direwolf", lambda *_, **__: direwolf_section
+    )
     monkeypatch.setattr(diagnostics, "_check_aprs_is", lambda *_: aprs_section)
     monkeypatch.setattr(diagnostics, "_check_disk_space", lambda: disk_section)
     monkeypatch.setattr(diagnostics, "_package_version", lambda: "9.9.9")
@@ -419,8 +421,10 @@ def test_run_diagnostics_text_emits_summary(monkeypatch, tmp_path, caplog) -> No
 
     monkeypatch.setattr(diagnostics, "_check_environment", lambda: env_section)
     monkeypatch.setattr(diagnostics, "_check_config", lambda *_: (config_section, None))
-    monkeypatch.setattr(diagnostics, "_check_sdr", lambda: sdr_section)
-    monkeypatch.setattr(diagnostics, "_check_direwolf", lambda *_: direwolf_section)
+    monkeypatch.setattr(diagnostics, "_check_sdr", lambda *_: sdr_section)
+    monkeypatch.setattr(
+        diagnostics, "_check_direwolf", lambda *_, **__: direwolf_section
+    )
     monkeypatch.setattr(diagnostics, "_check_aprs_is", lambda *_: aprs_section)
     monkeypatch.setattr(diagnostics, "_check_disk_space", lambda: disk_section)
     monkeypatch.setattr(

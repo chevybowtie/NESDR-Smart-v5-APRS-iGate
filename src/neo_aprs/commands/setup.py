@@ -45,6 +45,12 @@ def run_setup(args: Namespace) -> int:
         config_path.unlink()
         logger.info("Removed existing configuration at %s", config_path)
 
+    device = getattr(args, "device_id", None)
+    if device is not None and (args.non_interactive or dry_run):
+        logger.warning(
+            "--device-id only applies to the hardware check, which this mode skips"
+        )
+
     if args.non_interactive:
         return _run_non_interactive(config_path)
 
@@ -70,7 +76,7 @@ def run_setup(args: Namespace) -> int:
     logger.info("Configuration saved to %s", saved_path)
     logger.info("%s", config_module.config_summary(new_config))
     _maybe_render_direwolf_config(new_config, saved_path.parent)
-    _offer_hardware_validation(new_config)
+    _offer_hardware_validation(new_config, device)
     return 0
 
 
@@ -432,14 +438,16 @@ def _prompt_yes_no(message: str, *, default: bool) -> bool:
         logger.warning("Please answer 'y' or 'n'")
 
 
-def _offer_hardware_validation(config: StationConfig) -> None:
+def _offer_hardware_validation(
+    config: StationConfig, device: str | None = None
+) -> None:
     message = "Run a quick SDR/Direwolf validation now?"
     if not _prompt_yes_no(message, default=False):
         return
-    _run_hardware_validation(config)
+    _run_hardware_validation(config, device)
 
 
-def _run_hardware_validation(config: StationConfig) -> None:
+def _run_hardware_validation(config: StationConfig, device: str | None = None) -> None:
     logger.info("Running hardware validation...")
 
     command_checks = {
@@ -458,7 +466,7 @@ def _run_hardware_validation(config: StationConfig) -> None:
     if shutil.which("rtl_test"):
         try:
             proc = subprocess.run(
-                ["rtl_test", "-p", "-d", "0"],
+                ["rtl_test", "-p", "-d", "0" if device is None else device],
                 capture_output=True,
                 text=True,
                 timeout=15,
@@ -523,7 +531,7 @@ def _run_hardware_validation(config: StationConfig) -> None:
         if _prompt_yes_no(
             "Launch Direwolf for a 15-second live capture?", default=False
         ):
-            _launch_direwolf_probe(config)
+            _launch_direwolf_probe(config, device)
 
     if ppm_hint is not None:
         logger.info(
@@ -584,7 +592,7 @@ def _can_launch_direwolf() -> bool:
     return shutil.which("rtl_fm") is not None and shutil.which("direwolf") is not None
 
 
-def _launch_direwolf_probe(config: StationConfig) -> None:
+def _launch_direwolf_probe(config: StationConfig, device: str | None = None) -> None:
     log_dir = config_module.get_logs_dir("aprs")
     log_dir.mkdir(parents=True, exist_ok=True)
     temp_log = log_dir / "direwolf_probe.log"
@@ -604,6 +612,8 @@ def _launch_direwolf_probe(config: StationConfig) -> None:
         "-F",
         "9",
     ]
+    if device is not None:
+        rtl_cmd.extend(["-d", device])
     if config.gain is not None:
         rtl_cmd.extend(["-g", str(config.gain)])
     if config.ppm_correction is not None:

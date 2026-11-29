@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import logging
 from argparse import Namespace
+from pathlib import Path
 
 from neo_core import config as config_module
 
@@ -35,8 +36,16 @@ def run_upload(args: Namespace) -> int:
         )
         return 1
 
-    data_dir = config_module.get_mode_data_dir("wspr")
-    queue_path = data_dir / "wspr_upload_queue.jsonl"
+    input_dir = getattr(args, "input", None)
+    if input_dir:
+        queue_path = Path(input_dir) / "wspr_upload_queue.jsonl"
+        if not queue_path.is_file():
+            LOG.error("No upload queue found at %s", queue_path)
+            return 1
+    else:
+        data_dir = config_module.get_mode_data_dir("wspr")
+        queue_path = data_dir / "wspr_upload_queue.jsonl"
+    LOG.info("WSPR upload queue: %s", queue_path)
 
     LOG.info("Requested WSPR upload")
 

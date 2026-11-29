@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Optional, TYPE_CHECKING
 
+from neo_core.radio.device import find_device_index
 from neo_core.rotation import RotatingJsonlWriter
 
 if TYPE_CHECKING:  # pragma: no cover - type-checking only
@@ -63,6 +64,23 @@ def _has_device(driver) -> bool:
         # Some versions don't have get_device_count, assume available
         return True
     return bool(device_count != 0)
+
+
+def _open_device(driver, device: str | None):
+    """Open the named RTL-SDR, or the first one if none is named."""
+    if device is None:
+        return driver()
+
+    # pyrtlsdr lists serial numbers but has no public device count.
+    serials = [
+        serial.decode() if isinstance(serial, bytes) else str(serial)
+        for serial in driver.get_device_serial_addresses()
+    ]
+    index = find_device_index(device, len(serials), lambda: serials)
+    if index is None:
+        raise RuntimeError(f"RTL-SDR {device!r} not found")
+    LOG.info("Using RTL-SDR %r at index %d", device, index)
+    return driver(device_index=index)
 
 
 def _log_clock_status() -> None:
@@ -177,6 +195,7 @@ class WsprCapture:
         keep_temp: bool = False,
         station_config: Optional[object] = None,
         uploader: "WsprUploader | None" = None,
+        device: str | None = None,
     ) -> None:
         # Default to primary WSPR bands (Hz)
         self.bands_hz = bands_hz or [
@@ -216,6 +235,8 @@ class WsprCapture:
         self._keep_temp = bool(keep_temp)
         self._station_config = station_config
         self._uploader = uploader
+        # Serial number or index of the RTL-SDR to use; None for the first.
+        self._device = device
 
     def start(self) -> None:
         if self._running:
@@ -276,7 +297,7 @@ class WsprCapture:
                 self._give_up()
                 return
 
-            self._sdr = driver()
+            self._sdr = _open_device(driver, self._device)
             LOG.info("RTL-SDR initialized for WSPR capture")
             LOG.info(
                 "Note: '[R82XX] PLL not locked!' messages during tuning are normal and don't indicate errors"
@@ -364,7 +385,8 @@ class WsprCapture:
                     "Error closing RTL-SDR device before reinit",
                     exc_info=True,
                 )
-            self._sdr = driver()
+            # Looked up again, as indexes can change when USB re-enumerates.
+            self._sdr = _open_device(driver, self._device)
             LOG.info(
                 "Reinitialized RTL-SDR device after error on band %s",
                 band_hz,

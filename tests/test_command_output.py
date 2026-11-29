@@ -20,6 +20,7 @@ _HANDLERS = {
     ("wspr", "setup"): "neo_wspr.commands.diagnostics.run_diagnostics",
     ("wspr", "scan"): "neo_wspr.commands.scan.run_scan",
     ("wspr", "upload"): "neo_wspr.commands.upload.run_upload",
+    ("wspr", "calibrate"): "neo_wspr.commands.calibrate.run_calibrate",
     ("wspr", "diagnostics"): "neo_wspr.commands.diagnostics.run_diagnostics",
     ("adsb", "diagnostics"): "neo_adsb.commands.diagnostics.run_diagnostics_cmd",
     ("aprs", "find-devices"): "neo_adsb.commands.find_devices.run_find_devices_cmd",
@@ -51,8 +52,19 @@ def _logging_command(args) -> int:
     return 0
 
 
+def _commands_accepting_json() -> set[tuple[str, str]]:
+    found = set()
+    for command in cli._COMMANDS:
+        try:
+            cli.build_parser().parse_args([*command, "--json"])
+        except SystemExit:
+            continue
+        found.add(command)
+    return found
+
+
 def test_every_json_command_is_covered() -> None:
-    assert set(_HANDLERS) == cli._JSON_COMMANDS
+    assert set(_HANDLERS) == _commands_accepting_json()
 
 
 @pytest.mark.parametrize("command", sorted(_HANDLERS), ids=" ".join)
@@ -69,14 +81,7 @@ def test_json_goes_to_stdout_and_logs_to_stderr(
     assert "WARNING-MESSAGE" in captured.err
 
 
-@pytest.mark.parametrize(
-    "argv",
-    [
-        ["adsb", "diagnostics"],
-        # --json means nothing to a listener, so its logs stay on stdout.
-        ["adsb", "listen", "--json"],
-    ],
-)
+@pytest.mark.parametrize("argv", [["adsb", "diagnostics"], ["adsb", "listen"]])
 def test_logs_stay_on_stdout_otherwise(argv, monkeypatch, capsys) -> None:
     monkeypatch.setattr(
         "neo_adsb.commands.diagnostics.run_diagnostics_cmd", _logging_command

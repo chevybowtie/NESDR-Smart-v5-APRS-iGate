@@ -203,7 +203,7 @@ def test_run_hardware_validation_reports(monkeypatch, caplog) -> None:
     monkeypatch.setattr(setup, "_can_launch_direwolf", lambda: True)
     launch_calls: list[StationConfig] = []
     monkeypatch.setattr(
-        setup, "_launch_direwolf_probe", lambda cfg: launch_calls.append(cfg)
+        setup, "_launch_direwolf_probe", lambda cfg, _device: launch_calls.append(cfg)
     )
     prompt_calls: list[str] = []
     monkeypatch.setattr(
@@ -251,7 +251,7 @@ def test_run_hardware_validation_launches_probe(monkeypatch, caplog) -> None:
     )
     launch_calls: list[StationConfig] = []
     monkeypatch.setattr(
-        setup, "_launch_direwolf_probe", lambda cfg: launch_calls.append(cfg)
+        setup, "_launch_direwolf_probe", lambda cfg, _device: launch_calls.append(cfg)
     )
 
     prompts = iter([True])

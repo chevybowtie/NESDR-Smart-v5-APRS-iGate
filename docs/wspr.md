@@ -18,7 +18,7 @@ live radio signal or a real upload to WSPRnet.
 | 1 | **Decoder output is never parsed.** The parser expects `YYYY-MM-DD HH:MM:SS freq call grid snr`; `wsprd` prints `time snr dt freq(MHz) drift message`. Zero spots result. | `wspr/decoder.py`, `WsprDecoder._parse_line` | Reproduced: the bundled `wsprd` decoded a `wsprsim` signal and the parser returned nothing |
 | 2 | **Decoder input is the wrong format.** Raw 16-bit IQ at 1.2 Msps is written to a file named `.c2`. A `.c2` file has a header followed by 45,000 float IQ pairs at 375 sps, so samples must be downsampled and converted. | `wspr/capture.py`, `_encode_iq_samples`; `wspr/decoder.py`, `run_wsprd_subprocess` | From the file formats |
 | 3 | **`scan` captures nothing.** It runs `wsprd` with no arguments, which only prints usage. Every band reports zero decodes. | `commands/scan.py` | Code and `wsprd` usage |
-| 4 | **`upload`, `diagnostics`, and `calibrate` read the wrong files.** `listen` writes spots and the upload queue under `wspr/runs/<label>/`; the other commands read from `wspr/`. | `commands/listen.py` and the other commands | Reproduced |
+| 4 | **`upload`, `diagnostics`, and `calibrate` read the wrong files.** `listen` writes spots and the upload queue under `wspr/runs/<label>/`; the other commands read from `wspr/` (workarounds: `upload --input`, `calibrate --samples`). | `commands/listen.py` and the other commands | Reproduced |
 | 5 | **A failed SDR goes unnoticed.** With asynchronous capture (the normal path), a read error ends the reader thread silently. The loop waits out the slot, resets its failure count, and neither reopens the device nor exits non-zero. | `wspr/capture.py`, `_read_slot_async` | Reproduced |
 
 ### Frequencies
@@ -64,8 +64,8 @@ unreliable.
 
 ### Capture
 
-- Tuner gain is fixed at 35 dB, and `gain`, `ppm_correction`, and device
-  selection are ignored; the first device is always used.
+- Tuner gain is fixed at 35 dB, and the `gain` and `ppm_correction` settings are
+  ignored.
 - IQ conversion is done sample by sample in Python: about 0.74 s of CPU per
   second of audio on an x86-64 development machine, and about 570 MB of memory
   per two-minute slot. A Raspberry Pi is unlikely to keep up.
@@ -81,11 +81,6 @@ unreliable.
 |-------------------|-----------|
 | `calibrate --band` | Rejected by the parser, although the code would read it |
 | `upload --heartbeat` | Rejected by the parser |
-| `calibrate --samples` | Described as IQ samples; actually expects a spots JSON-lines file |
-| `listen --duration`, `scan --schedule`, `upload --input` | Accepted and ignored |
-| `diagnostics --band`, `diagnostics --verbose` | Accepted and ignored |
-| `--device-id` | Accepted and ignored |
-| `listen --band` with an unknown value | Silently monitors 20m |
 | `setup` | There is no setup wizard; it runs diagnostics |
 
 ### Tests
@@ -251,8 +246,8 @@ neo-rx wspr upload
 # Emit drain results in JSON (helpful for monitoring/scripting)
 neo-rx wspr upload --json
 
-# Force a wsprstat heartbeat when no uploads occur (opt-in)
-neo-rx wspr upload --heartbeat
+# Upload the queue that a particular listen run wrote
+neo-rx wspr upload --input ~/.local/share/neo-rx/wspr/runs/<label>
 ```
 
 JSON drain output always includes `attempted`, `succeeded`, `failed`, and

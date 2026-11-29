@@ -4,9 +4,9 @@ Defines the behavior of mode-specific diagnostics commands (`neo-rx aprs diagnos
 
 ## Command Summary
 - Usage: 
-  - `neo-rx aprs diagnostics [--json] [--verbose]`
+  - `neo-rx aprs diagnostics [--json] [--verbose] [--device-id ID] [--kiss-host HOST] [--kiss-port PORT]`
   - `neo-rx wspr diagnostics [--json] [--verbose] [--band 20m]`
-  - `neo-rx adsb diagnostics [--json] [--verbose]`
+  - `neo-rx adsb diagnostics [--json] [--verbose] [--device-id ID]`
 - Default output: human-readable status table.
 - `--json`: emit structured JSON suitable for scripting.
 - `--verbose`: include extended details (logs, environment info).
@@ -46,7 +46,7 @@ This is critical for robust configuration: use the serial number (e.g., `6741160
   - Tuner info (manufacturer, serial, gain range).
   - Attempt tune to configured frequency and read a short sample buffer.
   - Report signal strength (RSSI estimate) and DC offset metrics (if available).
-- Note: Use `--device-id SERIAL` to check specific SDRs in concurrent setups.
+- Use `--device-id SERIAL` (APRS and ADS-B) to check that a specific SDR is present. A missing one is an error.
 
 ## ADS-B-Specific Checks
 

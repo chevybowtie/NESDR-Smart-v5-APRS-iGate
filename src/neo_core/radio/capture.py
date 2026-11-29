@@ -22,7 +22,7 @@ class RtlFmConfig:
     sample_rate: int = 22_050
     gain: float | str | None = None
     ppm: int = 0
-    device_index: int = 0
+    device: int | str = 0  # index or serial number, as rtl_fm -d accepts
     squelch_db: int | None = None
     additional_args: Sequence[str] | None = None
 
@@ -55,7 +55,7 @@ class RtlFmAudioCapture:
         cmd: list[str] = [
             "rtl_fm",
             "-d",
-            str(self._config.device_index),
+            str(self._config.device),
             "-f",
             str(int(self._config.frequency_hz)),
             "-M",

@@ -253,8 +253,11 @@ def check_dump1090_json(
         )
 
 
-def check_rtl_sdr() -> DiagnosticResult:
-    """Check if RTL-SDR is available."""
+def check_rtl_sdr(device: str | None = None) -> DiagnosticResult:
+    """Check if RTL-SDR is available.
+
+    ``device`` names a particular one by serial number or index.
+    """
     rtl_test = shutil.which("rtl_test")
     if not rtl_test:
         return DiagnosticResult(
@@ -266,15 +269,24 @@ def check_rtl_sdr() -> DiagnosticResult:
 
     try:
         # Run rtl_test with timeout to detect device
+        selection = [] if device is None else ["-d", device]
         result = subprocess.run(
-            ["rtl_test", "-t"],
+            ["rtl_test", *selection, "-t"],
             capture_output=True,
             text=True,
             timeout=5,
         )
         # rtl_test returns 0 even when finding device, check stderr for device info
         output = result.stdout + result.stderr
-        if "Found" in output and "device" in output.lower():
+        if device is not None and "No matching devices" in output:
+            # rtl_test lists what it found first, so check this before "Found".
+            return DiagnosticResult(
+                name="rtl_sdr",
+                status="ERROR",
+                message=f"RTL-SDR {device!r} not found",
+                details={"output": output[:200]},
+            )
+        elif "Found" in output and "device" in output.lower():
             return DiagnosticResult(
                 name="rtl_sdr",
                 status="OK",
@@ -543,12 +555,14 @@ def check_disk_space() -> DiagnosticResult:
 def run_diagnostics(
     check_adsbexchange: bool = True,
     json_path: str | Path | None = None,
+    device: str | None = None,
 ) -> DiagnosticsReport:
     """Run all ADS-B diagnostics checks.
 
     Args:
         check_adsbexchange: Include ADS-B Exchange checks
         json_path: Custom path to dump1090 aircraft.json
+        device: RTL-SDR to check, by serial number or index
 
     Returns:
         DiagnosticsReport with all check results
@@ -563,7 +577,7 @@ def run_diagnostics(
         report.checks.append(check_dump1090_json(json_path))
     else:
         report.checks.append(check_dump1090_json())
-    report.checks.append(check_rtl_sdr())
+    report.checks.append(check_rtl_sdr(device))
     report.checks.append(check_disk_space())
 
     # ADS-B Exchange checks
