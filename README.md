@@ -134,15 +134,15 @@ It asks for:
 - Direwolf KISS host/port
 - WSPR reporter grid, power, and uploader switch, but only if the configuration already has WSPR settings; add them [by hand](#wspr-uploader-configuration) the first time
 
-The wizard writes `config.toml` to `~/.config/neo-rx/` (override via `NEO_RX_CONFIG_PATH`) and can render `direwolf.conf` plus run a quick hardware validation. Running it again keeps the settings it does not ask about. `--reset` deletes the existing configuration and starts over.
+The wizard writes `config.toml` to `~/.config/neo-rx/` (override via `NEO_RX_CONFIG_PATH`) and can render `direwolf.conf` plus run a quick hardware validation. Running it again keeps the settings it does not ask about. `--reset` deletes the existing configuration, including every mode's saved SDR, and starts over.
 
-ADS-B has a separate command that checks for the ADS-B Exchange feeder and prints guidance. It does not save any settings:
+ADS-B has a separate command that checks for the ADS-B Exchange feeder and prints guidance. The only setting it saves is the [SDR chosen with `--device-id`](#4-choose-an-sdr-for-each-mode):
 
 ```bash
 neo-rx adsb setup
 ```
 
-There is no WSPR setup wizard; `neo-rx wspr setup` runs the WSPR diagnostics.
+There is no WSPR setup wizard; `neo-rx wspr setup` saves the SDR chosen with `--device-id`, if any, and runs the WSPR diagnostics.
 
 ### Which configuration is used
 
@@ -154,9 +154,9 @@ To validate an existing configuration without prompts, use the non-interactive m
 neo-rx aprs setup --non-interactive --config path/to/config.toml
 ```
 
-## 4. Discover RTL-SDR Device Serial Number
+## 4. Choose an SDR for each mode
 
-Before running your mode, it's helpful to identify your RTL-SDR device and its serial number:
+With one RTL-SDR you can skip this section. With several, first find their serial numbers:
 
 ```bash
 # Discover connected RTL-SDR devices
@@ -164,7 +164,28 @@ neo-rx adsb find-devices
 # or: neo-rx aprs find-devices, neo-rx wspr find-devices
 ```
 
-The output shows each device's serial number (e.g., `67411606`). Use it in your ADS-B decoder's configuration (for `readsb`, `--device=<serial>`) so the decoder keeps the same dongle after USB re-enumeration. To choose the dongle `neo-rx` itself uses, pass `--device-id <serial>` (or a device index) to `aprs listen` or `wspr listen`; without it they use the first device. The choice is not saved in the configuration, so include it each time, for example in a systemd unit. The command needs `rtl_test`.
+The output shows each device's serial number (e.g., `67411606`). The command needs `rtl_test`. Then save one for each mode you use:
+
+```bash
+neo-rx aprs setup --device-id <serial>   # runs the APRS wizard, then saves
+neo-rx wspr setup --device-id <serial>
+neo-rx adsb setup --device-id <serial>
+```
+
+To save the APRS choice without answering the wizard's questions again, add `--non-interactive`. The choices are stored in `config.toml`, and you can edit them there:
+
+```toml
+[devices]
+aprs = "11111111"
+wspr = "22222222"
+adsb = "33333333"
+```
+
+Each command uses `--device-id` if given, otherwise the saved device, otherwise the first one. `--device-id` on `listen` and `diagnostics` applies to that run only.
+
+- **ADS-B:** `neo-rx` does not open the SDR; `readsb` or `dump1090` does. Set the same serial in the decoder's configuration (for `readsb`, `--device-type rtlsdr --device <serial>`, in that order, in `RECEIVER_OPTIONS`). `readsb` must have been built with RTL-SDR support, which Debian's `readsb` 3.14 package lacks. `adsb setup` and `adsb diagnostics` compare the saved value with `/etc/default/readsb` and show what to change. They do not check `dump1090` settings.
+- **Shared devices:** `neo-rx` warns when two modes name the same device. It compares the values as written, so it does not notice an index and a serial number that mean the same dongle.
+- **Saving** rewrites `config.toml`, as the APRS wizard does, so comments added by hand are lost.
 
 ## 5. Verify the environment (optional)
 
@@ -188,7 +209,7 @@ JSON document; log messages go to standard error:
 neo-rx adsb diagnostics --json
 ```
 
-ADS-B diagnostics also checks `/etc/default/readsb`, warning about index-based device addressing and automatic gain.
+ADS-B diagnostics also checks `/etc/default/readsb`. It reports a `readsb` that cannot receive from an RTL-SDR (no `--device-type rtlsdr`, or a build without RTL-SDR support) and warns about index-based device addressing and automatic gain.
 
 ### Colorized output
 
@@ -245,7 +266,7 @@ Useful flags:
 - `--no-aprsis` to operate receive-only without APRS-IS uplink
 - `--once` to exit after processing one frame (helpful for smoke tests)
 - `--frequency-hz HZ` to override the SDR center frequency for one run
-- `--device-id ID` to choose the RTL-SDR by serial number or device index
+- `--device-id ID` to use a different RTL-SDR (serial number or device index) from the saved one for this run
 - `--kiss-host HOST` and `--kiss-port PORT` to override the configured KISS address; the Direwolf that `neo-rx` starts listens on the given port
 - `--config PATH` to point at an alternate configuration file
 - `--verbose` to show Direwolf output and audio levels
@@ -317,7 +338,7 @@ neo-rx wspr calibrate [--samples path/to/wspr_spots.jsonl]
 # Upload queued spots to WSPRnet
 neo-rx wspr upload [--json] [--input path/to/run-directory]
 
-# WSPR diagnostics (upconverter detection)
+# WSPR diagnostics (configuration, SDR, upconverter detection)
 neo-rx wspr diagnostics
 ```
 
@@ -325,7 +346,7 @@ Useful flags:
 
 - `--band {80m,40m,30m,20m,10m,6m,2m,70cm}` to monitor a single band (`listen`) or analyze one band's spots (`diagnostics`)
 - `--duration SECONDS` to stop `listen` after a set time
-- `--device-id ID` to choose the RTL-SDR for `listen`
+- `--device-id ID` to choose the RTL-SDR: for one run of `listen` or `diagnostics`, or to save it with `setup`
 - `--input DIR` to upload the queue in a particular directory
 - `--json` for machine-readable output from `scan`, `calibrate`, `upload`, and `diagnostics`
 - `--instance-id NAME` to isolate data/logs for concurrent runs
@@ -410,17 +431,18 @@ neo-rx adsb listen [--json-path /run/readsb/aircraft.json]
 # Run diagnostics
 neo-rx adsb diagnostics [--verbose] [--json]
 
-# Check the environment (saves no settings)
-neo-rx adsb setup
+# Check the environment, and optionally save the ADS-B SDR
+neo-rx adsb setup [--device-id <serial>]
 ```
 
 Useful flags:
 
-- `--json-path PATH` to specify decoder JSON location (auto-detects common paths like `/run/readsb/aircraft.json` and `/run/dump1090-fa/aircraft.json`)
+- `--json-path PATH` to specify decoder JSON location; without it, common paths such as `/run/readsb/aircraft.json` and `/run/dump1090-fa/aircraft.json` are tried. A named file that does not exist is an error.
 - `--poll-interval SECONDS` to set update frequency (default: 1.0)
 - `--quiet` to suppress aircraft display output
 - `--instance-id NAME` to isolate data/logs for concurrent runs
 - `--config PATH` to point at your `config.toml` (ensures MQTT settings load)
+- `--device-id ID` on `setup` and `diagnostics` to save or check the decoder's SDR
 
 ### Live map
 
@@ -536,14 +558,15 @@ mosquitto_sub -h localhost -p 1883 -t 'neo_rx/adsb/aircraft' -v
 
 ## Concurrent operation
 
-`--instance-id` gives each run its own data and log directories. Give each mode its own SDR: `--device-id` selects it for APRS and WSPR, and the ADS-B decoder's own configuration selects it for ADS-B. Use serial numbers, as indexes can change when USB devices are re-detected. As with `rtl_fm`, a number smaller than the count of connected devices is read as an index, so avoid serials such as `00000001`.
+`--instance-id` gives each run its own data and log directories. Give each mode its own SDR: [save one per mode](#4-choose-an-sdr-for-each-mode), and set the ADS-B one in the decoder's configuration too. Use serial numbers, as indexes can change when USB devices are re-detected. As with `rtl_fm`, a number smaller than the count of connected devices is read as an index, so avoid serials such as `00000001`.
 
 - **ADS-B with APRS** needs two dongles, one for the decoder and one for APRS.
-- **APRS with WSPR** needs two dongles, each named with `--device-id`. Give a second APRS listener its own `--kiss-port`.
+- **APRS with WSPR** needs two dongles, one saved for each mode.
+- **Two APRS listeners** share the configuration file, so give the second its own `--device-id` and `--kiss-port`.
 
 ```bash
-# Terminal 1: APRS iGate on the dongle with this serial number
-neo-rx aprs listen --instance-id aprs-east --device-id 67411606
+# Terminal 1: APRS iGate on the SDR saved for APRS
+neo-rx aprs listen --instance-id aprs-east
 
 # Terminal 2: ADS-B monitor (second SDR, owned by the decoder)
 neo-rx adsb listen --instance-id adsb-local
@@ -558,7 +581,7 @@ With `--data-dir` or `NEO_RX_DATA_DIR`, the same `instances/<id>/` layout is use
 
 ## Troubleshooting
 
-- `neo-rx aprs diagnostics` checks the Python environment, configuration, SDR, Direwolf, APRS-IS reachability, and disk space. `neo-rx adsb diagnostics` checks the decoder, SDR, disk space, and feeder. `neo-rx wspr diagnostics` only reports an upconverter hint, disk space, and upload queue depth.
+- `neo-rx aprs diagnostics` checks the Python environment, configuration, SDR, Direwolf, APRS-IS reachability, and disk space. `neo-rx adsb diagnostics` checks the decoder, SDR, disk space, and feeder. `neo-rx wspr diagnostics` checks the configuration, SDR, disk space, and upload queue depth, and reports an upconverter hint.
 - For APRS, ensure `rtl_fm`, `rtl_test`, and `direwolf` are installed and executable.
 - Review the logs under `~/.local/share/neo-rx/logs/{aprs,wspr,adsb}/` (or per-instance paths). `neo-rx.log` rotates weekly on its own; see `docs/diagnostics.md` for systemd notes and for rotating other logs.
 - To start the configuration over, run `neo-rx aprs setup --reset`.

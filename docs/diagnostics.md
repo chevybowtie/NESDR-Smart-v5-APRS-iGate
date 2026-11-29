@@ -5,7 +5,7 @@ Defines the behavior of mode-specific diagnostics commands (`neo-rx aprs diagnos
 ## Command Summary
 - Usage: 
   - `neo-rx aprs diagnostics [--json] [--verbose] [--device-id ID] [--kiss-host HOST] [--kiss-port PORT]`
-  - `neo-rx wspr diagnostics [--json] [--verbose] [--band 20m]`
+  - `neo-rx wspr diagnostics [--json] [--verbose] [--band 20m] [--device-id ID]`
   - `neo-rx adsb diagnostics [--json] [--verbose] [--device-id ID]`
 - Default output: human-readable status table.
 - `--json`: emit structured JSON suitable for scripting.
@@ -41,25 +41,28 @@ This is critical for robust configuration: use the serial number (e.g., `6741160
   - ✓ **RECOMMENDED**: Use fixed gain (e.g., `--gain 35`) for stability and thermal control.
 
 ### 3. SDR Hardware
-- Enumerate RTL-SDR devices (`pyrtlsdr.RtlSdr.get_device_count`).
+- List RTL-SDR devices (APRS and WSPR use `pyrtlsdr`, ADS-B uses `rtl_test`).
 - If configured device is reachable:
   - Tuner info (manufacturer, serial, gain range).
   - Attempt tune to configured frequency and read a short sample buffer.
   - Report signal strength (RSSI estimate) and DC offset metrics (if available).
-- Use `--device-id SERIAL` (APRS and ADS-B) to check that a specific SDR is present. A missing one is an error.
+- The device checked is `--device-id`, otherwise the one saved for the mode in `[devices]`. A missing one is an error.
+- A warning is reported if another mode is saved with the same device.
+- ADS-B also warns if `/etc/default/readsb` names a different device (or none) and shows what to change. As with its other warnings, this makes `adsb diagnostics` exit with status 1.
 
 ## ADS-B-Specific Checks
 
 ### 4. Decoder (readsb/dump1090)
 - Check if readsb, dump1090-fa, or dump1090 is installed.
 - Verify service is running (active and not in failure state).
-- Check for decoder output file (aircraft.json).
+- Check for decoder output file (aircraft.json). With `--json-path`, only that file is checked.
   - If readsb: `/run/readsb/aircraft.json`
   - If dump1090-fa: `/run/dump1090-fa/aircraft.json`
 
 ### 5. RTL-SDR Availability
 - Query RTL-SDR device via `rtl_test -t`.
 - If device is in use or not accessible, check `/etc/default/readsb` configuration.
+- `/etc/default/readsb` is also checked for whether `readsb` can receive at all. It has no default device type, so without `--device-type rtlsdr` it opens no SDR (a warning, unless `--net-only` or another device type shows that this is intended). With that option, a build without RTL-SDR support is an error. Support is read from `readsb --help`.
 
 ### 6. ADS-B Exchange Integration
 - Check if ADS-B Exchange feedclient is installed.

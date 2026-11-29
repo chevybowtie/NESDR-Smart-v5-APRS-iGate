@@ -24,7 +24,7 @@ class TestAdsbCli:
         args = parser.parse_args(["adsb", "listen"])
         assert args.mode == "adsb"
         assert args.verb == "listen"
-        assert args.json_path == "/run/dump1090-fa/aircraft.json"
+        assert args.json_path is None
         assert args.poll_interval == 1.0
 
     def test_adsb_listen_custom_json_path(self):

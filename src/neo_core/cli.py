@@ -73,7 +73,14 @@ def _add_kiss_flags(p: argparse.ArgumentParser) -> None:
     )
 
 
-_DEVICE_HELP = "RTL-SDR to use: serial number or device index (default: 0)"
+_DEVICE_HELP = (
+    "RTL-SDR to use: serial number or device index "
+    "(default: the saved device, else the first)"
+)
+_SETUP_DEVICE_HELP = "Save this RTL-SDR (serial number or index) for this mode"
+_CHECK_DEVICE_HELP = (
+    "Check this RTL-SDR (serial number or index) instead of the saved one"
+)
 
 
 def _add_aprs_commands(subparsers) -> None:
@@ -84,7 +91,7 @@ def _add_aprs_commands(subparsers) -> None:
     aprs_setup = aprs_sub.add_parser("setup", help="Run APRS setup wizard")
     _add_common_flags(
         aprs_setup,
-        device="RTL-SDR for the wizard's hardware check: serial number or index",
+        device=_SETUP_DEVICE_HELP,
     )
     aprs_setup.add_argument(
         "--reset",
@@ -127,7 +134,7 @@ def _add_aprs_commands(subparsers) -> None:
     aprs_diag = aprs_sub.add_parser("diagnostics", help="Run APRS diagnostics")
     _add_common_flags(
         aprs_diag,
-        device="Check that this RTL-SDR (serial number or index) is present",
+        device=_CHECK_DEVICE_HELP,
         json_output=True,
     )
     _add_kiss_flags(aprs_diag)
@@ -151,7 +158,7 @@ def _add_wspr_commands(subparsers) -> None:
     wspr_sub = wspr.add_subparsers(dest="verb", required=True)
 
     wspr_setup = wspr_sub.add_parser("setup", help="Run WSPR setup wizard")
-    _add_common_flags(wspr_setup, json_output=True)
+    _add_common_flags(wspr_setup, device=_SETUP_DEVICE_HELP, json_output=True)
 
     wspr_listen = wspr_sub.add_parser(
         "listen", help="Run WSPR capture → decode → upload loop"
@@ -183,7 +190,7 @@ def _add_wspr_commands(subparsers) -> None:
     )
 
     wspr_diag = wspr_sub.add_parser("diagnostics", help="Run WSPR diagnostics")
-    _add_common_flags(wspr_diag, json_output=True)
+    _add_common_flags(wspr_diag, device=_CHECK_DEVICE_HELP, json_output=True)
     wspr_diag.add_argument("--band", help="Analyze one band's spots only, e.g. 20m")
     wspr_diag.add_argument(
         "--verbose", action="store_true", help="Show the details of each check"
@@ -201,7 +208,7 @@ def _add_adsb_commands(subparsers) -> None:
     adsb_sub = adsb.add_subparsers(dest="verb", required=True)
 
     adsb_setup = adsb_sub.add_parser("setup", help="Run ADS-B setup wizard")
-    _add_common_flags(adsb_setup)
+    _add_common_flags(adsb_setup, device=_SETUP_DEVICE_HELP)
     adsb_setup.add_argument(
         "--reset",
         action="store_true",
@@ -219,8 +226,7 @@ def _add_adsb_commands(subparsers) -> None:
     _add_common_flags(adsb_listen)
     adsb_listen.add_argument(
         "--json-path",
-        help="Path to dump1090 aircraft.json",
-        default="/run/dump1090-fa/aircraft.json",
+        help="Path to the decoder's aircraft.json (default: auto-detect)",
     )
     adsb_listen.add_argument(
         "--poll-interval",
@@ -235,12 +241,7 @@ def _add_adsb_commands(subparsers) -> None:
     )
 
     adsb_diag = adsb_sub.add_parser("diagnostics", help="Run ADS-B diagnostics")
-    _add_common_flags(
-        adsb_diag,
-        device="Check this RTL-SDR (serial number or index) instead of the default",
-        config=False,
-        json_output=True,
-    )
+    _add_common_flags(adsb_diag, device=_CHECK_DEVICE_HELP, json_output=True)
     adsb_diag.add_argument(
         "--json-path",
         help="Path to dump1090 aircraft.json",
@@ -285,8 +286,7 @@ _COMMANDS: dict[tuple[str, str], tuple[str, str]] = {
     ("aprs", "listen"): ("neo_aprs.commands.listen", "run_listen"),
     ("aprs", "diagnostics"): ("neo_aprs.commands.diagnostics", "run_diagnostics"),
     ("aprs", "find-devices"): _FIND_DEVICES,
-    # There is no dedicated WSPR setup wizard yet; it runs diagnostics.
-    ("wspr", "setup"): _WSPR_DIAGNOSTICS,
+    ("wspr", "setup"): ("neo_wspr.commands.setup", "run_setup"),
     ("wspr", "listen"): ("neo_wspr.commands.listen", "run_listen"),
     ("wspr", "scan"): ("neo_wspr.commands.scan", "run_scan"),
     ("wspr", "calibrate"): ("neo_wspr.commands.calibrate", "run_calibrate"),

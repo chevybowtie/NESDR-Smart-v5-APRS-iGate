@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, cast, TYPE_CHECKING, Literal
 
-from neo_core.radio.device import find_device_index
+from neo_core.radio.device import choose_device, find_device_index, list_serials
 from neo_core import config as config_module
 from neo_core.config import StationConfig
 from neo_core.diagnostics_helpers import check_disk_space, probe_tcp_endpoint
@@ -86,7 +86,7 @@ def run_diagnostics(args: Namespace) -> int:
     sections.append(_check_environment())
     config_section, station_config = _check_config(config_path)
     sections.append(config_section)
-    sections.append(_check_sdr(getattr(args, "device_id", None)))
+    sections.append(_check_chosen_sdr(getattr(args, "device_id", None), config_path))
     sections.append(
         _check_direwolf(
             station_config,
@@ -160,8 +160,12 @@ def _check_environment() -> Section:
 
 
 def _check_config(config_path: Path) -> tuple[Section, StationConfig | None]:
-    if not config_path.exists():
-        message = f"No config file found at {config_path}"
+    if not config_path.exists() or config_module.holds_only_devices(config_path):
+        message = (
+            f"No station settings found at {config_path}"
+            if config_path.exists()
+            else f"No config file found at {config_path}"
+        )
         section = Section(
             "Config",
             "warning",
@@ -194,6 +198,28 @@ def _check_config(config_path: Path) -> tuple[Section, StationConfig | None]:
     return section, config
 
 
+def _check_chosen_sdr(requested: str | None, config_path: Path) -> Section:
+    """Check the RTL-SDR that ``listen`` would use, and whether it is shared."""
+    try:
+        choice = choose_device("aprs", requested, config_path)
+    except ValueError as exc:
+        return Section(
+            "SDR",
+            "error",
+            f"Cannot read the saved RTL-SDR: {exc}",
+            {"error": str(exc)},
+        )
+    section = _check_sdr(choice.device)
+    if choice.saved:
+        section.details["saved_device"] = choice.device
+    if choice.sharing_warning:
+        section.details["shared_with"] = list(choice.shared_with)
+        section.message += f"; {choice.sharing_warning}"
+        if section.status == "ok":
+            section.status = "warning"
+    return section
+
+
 def _check_sdr(device: str | None = None) -> Section:
     """Look for RTL-SDR devices, and for ``device`` in particular if given."""
     _prepare_rtlsdr()
@@ -217,12 +243,10 @@ def _check_sdr(device: str | None = None) -> Section:
 
     # A particular device is found by its serial number or index, without
     # opening it. pyrtlsdr lists serial numbers but may not offer a count.
-    list_serials = getattr(rtl_sdr_cls, "get_device_serial_addresses", None)
-    if device is not None and callable(list_serials):
+    can_list = callable(getattr(rtl_sdr_cls, "get_device_serial_addresses", None))
+    if device is not None and can_list:
         try:
-            serials = [
-                s.decode() if isinstance(s, bytes) else str(s) for s in list_serials()
-            ]
+            serials = list_serials(rtl_sdr_cls)
         except Exception as exc:  # pragma: no cover - hardware specific failures
             return Section(
                 "SDR",

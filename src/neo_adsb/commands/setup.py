@@ -11,7 +11,9 @@ import sys
 from argparse import Namespace
 from pathlib import Path
 
+from neo_adsb.adsb.diagnostics import check_readsb_device
 from neo_core import config as config_module
+from neo_core.radio.device import choose_device, save_chosen_device
 
 LOG = logging.getLogger(__name__)
 
@@ -32,8 +34,12 @@ def run_setup(args: Namespace) -> int:
         print("\nExisting configuration found.")
         if non_interactive:
             print("Using existing configuration (non-interactive mode).")
-            return 0
-        response = input("Overwrite existing configuration? [y/N]: ").strip().lower()
+            return _apply_device(args)
+        response = (
+            input("Run ADS-B setup? Your other settings are kept. [y/N]: ")
+            .strip()
+            .lower()
+        )
         if response != "y":
             print("Setup cancelled.")
             return 0
@@ -44,21 +50,45 @@ def run_setup(args: Namespace) -> int:
         print("Non-interactive mode: using default values.")
         # Create default ADS-B config
         _save_adsb_defaults(existing_config)
-        return 0
+        return _apply_device(args)
 
     # Interactive setup
     print("Press Enter to accept defaults [shown in brackets].\n")
     _prompt_json_path(existing_config)
     _report_adsbexchange()
 
-    # Note: ADS-B-specific config would need to be added to StationConfig
-    # For now, we just validate the setup
+    # Only the RTL-SDR choice is saved; the other answers are just checked.
+    status = _apply_device(args)
+    if status:
+        return status
     print("\nADS-B setup complete!")
     print("\nTo start monitoring:")
     print("  neo-rx adsb listen")
     print("\nTo check status:")
     print("  neo-rx adsb diagnostics")
 
+    return 0
+
+
+def _apply_device(args: Namespace) -> int:
+    """Save ``--device-id`` for ADS-B, and compare the choice with readsb.
+
+    Returns the exit status: 1 if a named device could not be saved.
+    """
+    requested = getattr(args, "device_id", None)
+    cfg_path = getattr(args, "config", None)
+    if requested is not None and not save_chosen_device("adsb", requested, cfg_path):
+        return 1
+    try:
+        device = choose_device("adsb", requested, cfg_path).device
+    except ValueError as exc:
+        LOG.warning("Cannot read the saved RTL-SDR: %s", exc)
+        return 0
+    comparison = check_readsb_device(device) if device is not None else None
+    if comparison:
+        print(f"\n{comparison.message}")
+        if comparison.status != "OK" and "hint" in comparison.details:
+            print(f"  → {comparison.details['hint']}")
     return 0
 
 

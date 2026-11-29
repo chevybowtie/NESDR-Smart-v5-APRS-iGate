@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Optional, TYPE_CHECKING
 
-from neo_core.radio.device import find_device_index
+from neo_core.radio.device import find_device_index, list_serials
 from neo_core.rotation import RotatingJsonlWriter
 
 if TYPE_CHECKING:  # pragma: no cover - type-checking only
@@ -72,10 +72,7 @@ def _open_device(driver, device: str | None):
         return driver()
 
     # pyrtlsdr lists serial numbers but has no public device count.
-    serials = [
-        serial.decode() if isinstance(serial, bytes) else str(serial)
-        for serial in driver.get_device_serial_addresses()
-    ]
+    serials = list_serials(driver)
     index = find_device_index(device, len(serials), lambda: serials)
     if index is None:
         raise RuntimeError(f"RTL-SDR {device!r} not found")

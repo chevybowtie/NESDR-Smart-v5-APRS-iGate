@@ -81,7 +81,7 @@ unreliable.
 |-------------------|-----------|
 | `calibrate --band` | Rejected by the parser, although the code would read it |
 | `upload --heartbeat` | Rejected by the parser |
-| `setup` | There is no setup wizard; it runs diagnostics |
+| `setup` | There is no setup wizard; it saves `--device-id`, if given, and runs diagnostics |
 
 ### Tests
 

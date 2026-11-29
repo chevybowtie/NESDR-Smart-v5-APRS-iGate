@@ -131,12 +131,17 @@ def _ensure_file_logging() -> None:
 
 
 def _resolve_json_path(args: Namespace, cfg) -> str:
-    """Pick aircraft.json from the arguments or config, else auto-detect it."""
-    json_path = getattr(args, "json_path", None)
-    if not json_path and cfg:
-        json_path = getattr(cfg, "adsb_json_path", None)
+    """Pick aircraft.json from the arguments or config, else auto-detect it.
 
-    # If no explicit path or configured path doesn't exist, auto-detect
+    A path given with ``--json-path`` is always used, so that a mistake is
+    reported instead of another file being read.
+    """
+    requested = getattr(args, "json_path", None)
+    if requested:
+        return str(requested)
+
+    json_path = getattr(cfg, "adsb_json_path", None) if cfg else None
+    # If there is no configured path, or it doesn't exist, auto-detect
     if not json_path or not os.path.exists(json_path):
         if json_path:
             LOG.debug("Configured path %s not found; auto-detecting", json_path)

@@ -45,6 +45,9 @@ LEGACY_CONFIG_DIR_NAME = "neo-igate"
 LEGACY_KEYRING_SERVICE = "neo-igate"
 DATA_DIR_ENV_VAR = "NEO_RX_DATA_DIR"
 INSTANCE_ENV_VAR = "NEO_RX_INSTANCE_ID"
+# Modes that can have an RTL-SDR saved for them, in the ``[devices]`` table.
+DEVICE_MODES = ("aprs", "wspr", "adsb")
+DEVICES_TABLE = "devices"
 
 
 def _xdg_path(env_var: str, default: Path) -> Path:
@@ -376,14 +379,88 @@ def save_config(config: StationConfig, path: str | Path | None = None) -> Path:
     if config.passcode_in_keyring:
         _store_passcode_in_keyring(config.callsign, config.passcode)
     config_path = resolve_config_path(path)
-    config_path.parent.mkdir(parents=True, exist_ok=True)
-    toml_text = tomli_w.dumps(config.to_dict())
-    config_path.write_text(toml_text, encoding="utf-8")
+    data = config.to_dict()
+    # Saved devices are not station settings, so carry them over.
     try:
-        os.chmod(config_path, stat.S_IRUSR | stat.S_IWUSR)
+        devices = _read_document(config_path).get(DEVICES_TABLE)
+    except ValueError:  # an unreadable file is being replaced
+        devices = None
+    if devices:
+        data[DEVICES_TABLE] = devices
+    _write_document(config_path, data)
+    return config_path
+
+
+def load_devices(path: str | Path | None = None) -> dict[str, str]:
+    """Return the RTL-SDR saved for each mode, from the ``[devices]`` table.
+
+    The table is read on its own, so it works in a file with no station
+    settings. A missing file means nothing is saved. Raises ValueError if the
+    file or the table cannot be used.
+    """
+    config_path = resolve_config_path(path)
+    table = _read_document(config_path).get(DEVICES_TABLE, {})
+    if not isinstance(table, dict):
+        raise ValueError(f"[{DEVICES_TABLE}] in {config_path} must be a table")
+
+    devices: dict[str, str] = {}
+    for mode in DEVICE_MODES:
+        value = table.get(mode, "")
+        if isinstance(value, bool) or not isinstance(value, (str, int)):
+            raise ValueError(
+                f"[{DEVICES_TABLE}] {mode} in {config_path} must be a serial "
+                "number or index"
+            )
+        if str(value).strip():
+            devices[mode] = str(value).strip()
+    return devices
+
+
+def save_device(mode: str, device: str, path: str | Path | None = None) -> Path:
+    """Save the RTL-SDR for ``mode``, leaving every other setting as it was.
+
+    Raises ValueError, without writing, if the existing file cannot be read.
+    """
+    if mode not in DEVICE_MODES:
+        raise ValueError(f"Unknown mode: {mode}")
+    config_path = resolve_config_path(path)
+    data = _read_document(config_path) or {"version": CONFIG_VERSION}
+    table = data.setdefault(DEVICES_TABLE, {})
+    if not isinstance(table, dict):
+        raise ValueError(f"[{DEVICES_TABLE}] in {config_path} must be a table")
+    table[mode] = device
+    _write_document(config_path, data)
+    return config_path
+
+
+def holds_only_devices(path: Path) -> bool:
+    """True if the file saves devices but has no station settings yet."""
+    try:
+        data = _read_document(path)
+    except ValueError:
+        return False
+    return DEVICES_TABLE in data and "station" not in data
+
+
+def _read_document(path: Path) -> dict[str, Any]:
+    """Return the parsed file, or an empty dictionary if there is none."""
+    try:
+        with path.open("rb") as handle:
+            return tomllib.load(handle)
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"Cannot read {path}: {exc}") from exc
+
+
+def _write_document(path: Path, data: dict[str, Any]) -> None:
+    """Write the file, readable by its owner only."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(tomli_w.dumps(data), encoding="utf-8")
+    try:
+        os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
     except PermissionError:  # pragma: no cover - some FS disallow chmod
         pass
-    return config_path
 
 
 def config_summary(config: StationConfig) -> str:

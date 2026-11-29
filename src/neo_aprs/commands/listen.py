@@ -33,6 +33,7 @@ from neo_aprs.aprs.beacon import BeaconSchedule, build_position_beacon
 from neo_aprs.aprs.direwolf_config import write_modem_only_config
 from neo_aprs.aprs.igate import evaluate_for_gating
 from neo_core.radio.capture import AudioCaptureError, RtlFmAudioCapture, RtlFmConfig  # type: ignore[import]
+from neo_core.radio.device import choose_device
 
 try:
     from neo_core import __version__ as _SOFTWARE_VERSION
@@ -263,15 +264,22 @@ def _load_listen_settings(args: Namespace) -> _ListenSettings | None:
     if kiss_overrides:
         station_config = replace(station_config, **kiss_overrides)
 
-    device = getattr(args, "device_id", None)
-    if device is not None:
-        logger.info("Using RTL-SDR %s", device)
+    try:
+        choice = choose_device("aprs", getattr(args, "device_id", None), config_path)
+    except ValueError as exc:
+        logger.error("Cannot read the saved RTL-SDR: %s", exc)
+        return None
+    if choice.device is not None:
+        source = " (saved in the configuration)" if choice.saved else ""
+        logger.info("Using RTL-SDR %s%s", choice.device, source)
+    if choice.sharing_warning:
+        logger.warning("%s", choice.sharing_warning)
 
     return _ListenSettings(
         station_config,
         direwolf_conf,
         frequency_hz,
-        device=device,
+        device=choice.device,
         kiss_port_override=kiss_port,
     )
 

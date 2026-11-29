@@ -9,7 +9,8 @@ import json
 import logging
 from argparse import Namespace
 
-from neo_adsb.adsb.diagnostics import run_diagnostics
+from neo_adsb.adsb.diagnostics import DiagnosticResult, run_diagnostics
+from neo_core.radio.device import DeviceChoice, choose_device
 from neo_core.term import supports_color
 
 LOG = logging.getLogger(__name__)
@@ -26,11 +27,33 @@ def run_diagnostics_cmd(args: Namespace) -> int:
 
     LOG.info("Running ADS-B diagnostics...")
 
+    device_error = None
+    try:
+        choice = choose_device(
+            "adsb", getattr(args, "device_id", None), getattr(args, "config", None)
+        )
+    except ValueError as exc:
+        choice = DeviceChoice(None)
+        device_error = f"Cannot read the saved RTL-SDR: {exc}"
+
     report = run_diagnostics(
         check_adsbexchange=check_adsbexchange,
         json_path=json_path,
-        device=getattr(args, "device_id", None),
+        device=choice.device,
     )
+    if device_error:
+        report.checks.append(
+            DiagnosticResult(name="adsb_device", status="ERROR", message=device_error)
+        )
+    if choice.sharing_warning:
+        report.checks.append(
+            DiagnosticResult(
+                name="device_sharing",
+                status="WARNING",
+                message=choice.sharing_warning,
+                details={"shared_with": list(choice.shared_with)},
+            )
+        )
 
     if output_json:
         print(json.dumps(report.to_dict(), indent=2))

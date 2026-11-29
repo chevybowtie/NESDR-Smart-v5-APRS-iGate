@@ -17,7 +17,7 @@ from neo_core import cli
 
 _HANDLERS = {
     ("aprs", "diagnostics"): "neo_aprs.commands.diagnostics.run_diagnostics",
-    ("wspr", "setup"): "neo_wspr.commands.diagnostics.run_diagnostics",
+    ("wspr", "setup"): "neo_wspr.commands.setup.run_setup",
     ("wspr", "scan"): "neo_wspr.commands.scan.run_scan",
     ("wspr", "upload"): "neo_wspr.commands.upload.run_upload",
     ("wspr", "calibrate"): "neo_wspr.commands.calibrate.run_calibrate",

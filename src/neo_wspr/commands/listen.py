@@ -12,6 +12,7 @@ import threading
 from queue import Queue
 
 from neo_core import config as config_module
+from neo_core.radio.device import choose_device
 from neo_core.signals import shutdown_signals
 from neo_core.term import start_keyboard_listener, process_commands
 from neo_wspr.wspr.bands import BAND_DIAL_HZ, unknown_band_message
@@ -36,6 +37,17 @@ def run_listen(args: Namespace) -> int:
             cfg = config_module.load_config()
     except Exception:
         LOG.warning("Failed to load configuration; using defaults")
+
+    try:
+        choice = choose_device("wspr", getattr(args, "device_id", None), cfg_path)
+    except ValueError as exc:
+        # Falling back to the first SDR could take one another mode is using.
+        LOG.error("Cannot read the saved RTL-SDR: %s", exc)
+        return 1
+    if choice.saved:
+        LOG.info("Using RTL-SDR %s saved in the configuration", choice.device)
+    if choice.sharing_warning:
+        LOG.warning("%s", choice.sharing_warning)
 
     data_dir = config_module.get_mode_data_dir("wspr")
     data_dir.mkdir(parents=True, exist_ok=True)
@@ -96,7 +108,7 @@ def run_listen(args: Namespace) -> int:
         upconverter_offset_hz=upconverter_offset,
         station_config=cfg,
         uploader=uploader,
-        device=getattr(args, "device_id", None),
+        device=choice.device,
     )
 
     # Minimal keyboard listener for interactive commands

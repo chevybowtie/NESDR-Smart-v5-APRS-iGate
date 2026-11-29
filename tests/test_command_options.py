@@ -32,16 +32,17 @@ OPTIONS = {
     "--no-aprsis --frequency-hz --verbose",
     "aprs diagnostics": "--config --device-id --kiss-host --kiss-port --json --verbose",
     "aprs find-devices": "--json",
-    "wspr setup": "--config --json",
+    "wspr setup": "--config --device-id --json",
     "wspr listen": "--config --device-id --band --duration",
     "wspr scan": "--config --json",
     "wspr calibrate": "--config --json --samples",
     "wspr upload": "--config --json --input",
-    "wspr diagnostics": "--config --json --band --verbose",
+    "wspr diagnostics": "--config --device-id --json --band --verbose",
     "wspr find-devices": "--json",
-    "adsb setup": "--config --reset --non-interactive",
+    "adsb setup": "--config --device-id --reset --non-interactive",
     "adsb listen": "--config --json-path --poll-interval --quiet",
-    "adsb diagnostics": "--device-id --json --json-path --no-adsbexchange --verbose",
+    "adsb diagnostics": "--config --device-id --json --json-path "
+    "--no-adsbexchange --verbose",
     "adsb find-devices": "--json",
 }
 
@@ -91,8 +92,9 @@ def test_each_command_accepts_exactly_its_options() -> None:
     [
         "adsb listen --device-id 1",
         "adsb listen --json",
-        "adsb setup --device-id 1",
-        "adsb diagnostics --config c.toml",
+        "adsb find-devices --config c.toml",
+        "wspr calibrate --device-id 1",
+        "wspr upload --device-id 1",
         "aprs listen --json",
         "aprs setup --json",
         "aprs find-devices --device-id 1",
@@ -374,31 +376,6 @@ def test_setup_hardware_check_uses_the_device(monkeypatch) -> None:
     assert rtl_test == ["rtl_test", "-p", "-d", "67411606"]
     assert rtl_fm[0] == "rtl_fm"
     assert rtl_fm[rtl_fm.index("-d") + 1] == "67411606"
-
-
-def test_setup_says_when_the_device_is_not_used(
-    aprs_config: Path, monkeypatch, caplog
-) -> None:
-    monkeypatch.setattr(aprs_setup, "_run_non_interactive", lambda _path: 0)
-    args = cli.build_parser().parse_args(
-        [
-            "aprs",
-            "setup",
-            "--non-interactive",
-            "--device-id",
-            "1",
-            "--config",
-            str(aprs_config),
-        ]
-    )
-    caplog.set_level(logging.WARNING, logger=aprs_setup.logger.name)
-    aprs_setup.logger.addHandler(caplog.handler)
-    try:
-        assert aprs_setup.run_setup(args) == 0
-    finally:
-        aprs_setup.logger.removeHandler(caplog.handler)
-
-    assert "--device-id only applies to the hardware check" in caplog.text
 
 
 # -- ADS-B diagnostics -----------------------------------------------------------

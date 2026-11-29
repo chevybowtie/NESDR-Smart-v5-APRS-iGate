@@ -20,6 +20,7 @@ from neo_aprs.aprs.direwolf_config import write_modem_only_config
 from neo_core import config as config_module
 from neo_core.config import StationConfig
 from neo_core.diagnostics_helpers import probe_tcp_endpoint
+from neo_core.radio.device import choose_device, save_chosen_device
 
 CALLSIGN_PATTERN = re.compile(r"^[A-Z0-9]{1,6}-[0-9]{1,2}$")
 
@@ -42,17 +43,19 @@ def run_setup(args: Namespace) -> int:
             existing_config = None
         if existing_config and existing_config.passcode_in_keyring:
             config_module.delete_passcode_from_keyring(existing_config.callsign)
+        _warn_about_saved_devices(config_path)
         config_path.unlink()
         logger.info("Removed existing configuration at %s", config_path)
 
     device = getattr(args, "device_id", None)
-    if device is not None and (args.non_interactive or dry_run):
-        logger.warning(
-            "--device-id only applies to the hardware check, which this mode skips"
-        )
+    if device is not None and dry_run:
+        logger.info("Dry run: RTL-SDR %r is not saved", device)
 
     if args.non_interactive:
-        return _run_non_interactive(config_path)
+        status = _run_non_interactive(config_path)
+        if status == 0 and device is not None and not dry_run:
+            return 0 if save_chosen_device("aprs", device, config_path) else 1
+        return status
 
     try:
         # A reset starts from scratch, including when a dry run left the file.
@@ -75,9 +78,35 @@ def run_setup(args: Namespace) -> int:
     saved_path = config_module.save_config(new_config, path=config_path)
     logger.info("Configuration saved to %s", saved_path)
     logger.info("%s", config_module.config_summary(new_config))
+    if device is not None and not save_chosen_device("aprs", device, saved_path):
+        return 1
     _maybe_render_direwolf_config(new_config, saved_path.parent)
-    _offer_hardware_validation(new_config, device)
+    _offer_hardware_validation(new_config, _device_to_check(device, saved_path))
     return 0
+
+
+def _warn_about_saved_devices(config_path: Path) -> None:
+    """Say which saved RTL-SDR choices removing the file will discard."""
+    try:
+        devices = config_module.load_devices(config_path)
+    except ValueError:
+        return
+    if devices:
+        listing = ", ".join(f"{mode}={value}" for mode, value in devices.items())
+        logger.warning(
+            "Reset also removes the saved RTL-SDR choices (%s); save them again "
+            "with `setup --device-id`",
+            listing,
+        )
+
+
+def _device_to_check(requested: str | None, config_path: Path) -> str | None:
+    """Return the RTL-SDR for the hardware check: named, saved, or the first."""
+    try:
+        return choose_device("aprs", requested, config_path).device
+    except ValueError as exc:
+        logger.warning("Cannot read the saved RTL-SDR: %s", exc)
+        return None
 
 
 def _run_non_interactive(config_path: Path) -> int:

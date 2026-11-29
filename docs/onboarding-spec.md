@@ -32,7 +32,7 @@ This document defines the interactive setup commands (`neo-rx aprs setup`, `neo-
    - Attempt `rtl_test` (or direct `pyrtlsdr.RtlSdr`) probe to ensure RTL-SDR is accessible.
    - Check for required udev permissions (read/write). If insufficient, output instructions and pause for retry.
    - Capture recommended defaults: tuner gain options, RTL crystal correction (ppm), sample rate capability.
-   - Note: For concurrent operation, use `--device-id SERIAL` to select specific SDRs.
+   - Note: For concurrent operation, `setup --device-id SERIAL` saves the SDR for that mode.
 
 3. **Mode-Specific Service Tests**
    - APRS: Offer to launch Direwolf with a test configuration or verify existing instance; validate KISS TCP port (default `127.0.0.1:8001`).

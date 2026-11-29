@@ -10,10 +10,25 @@ How each mode gets data from the SDR.
 
 There is no shared SDR backend abstraction.
 
-`--device-id` names an RTL-SDR by serial number or index; without it, APRS and
-WSPR use the first device. APRS passes the value to `rtl_fm -d`, and WSPR
-matches it the same way (`neo_core.radio.device`): a number below the device
-count is an index, otherwise an exact serial, a serial prefix, or a serial
-suffix. `aprs setup`, `aprs diagnostics`, and `adsb diagnostics` accept it for
-their hardware checks. The ADS-B decoder selects its SDR in its own
-configuration.
+## Choosing the SDR
+
+Each mode can have its own device saved in `config.toml`:
+
+```toml
+[devices]
+aprs = "11111111"
+wspr = "22222222"
+adsb = "33333333"
+```
+
+`neo_core.radio.device.choose_device` picks `--device-id` if given, otherwise
+the saved device, otherwise the first one. `setup --device-id` saves the choice.
+The table is read separately from the station settings, so a file may hold only
+devices.
+
+A value is a serial number or index. APRS passes it to `rtl_fm -d`, and WSPR
+matches it the same way: a number below the device count is an index, otherwise
+an exact serial, a serial prefix, or a serial suffix.
+
+The ADS-B decoder opens its SDR according to its own configuration. `adsb setup`
+and `adsb diagnostics` only compare the saved value with `/etc/default/readsb`.
