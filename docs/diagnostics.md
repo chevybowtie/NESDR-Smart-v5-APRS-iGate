@@ -97,9 +97,7 @@ This is critical for robust configuration: use the serial number (e.g., `6741160
 
 ### 11. Configuration & Paths
 - Display config file path(s):
-  - `~/.config/neo-rx/config.toml` (legacy)
-  - `~/.config/neo-rx/defaults.toml`, `aprs.toml`, `wspr.toml` (layered)
-- Config layering status (which files are present and loaded).
+  - `~/.config/neo-rx/config.toml`
 - Keyring status for passcode storage (keyring backend name or fallback warning).
 - Location of mode-specific logs:
   - APRS: `~/.local/share/neo-rx/logs/aprs/` (or per-instance)

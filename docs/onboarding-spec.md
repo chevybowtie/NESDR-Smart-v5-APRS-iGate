@@ -5,10 +5,9 @@ This document defines the interactive setup commands (`neo-rx aprs setup`, `neo-
 ## Goals
 - Verify hardware and software prerequisites without modifying system-level configuration.
 - Collect operator identity and station metadata needed for APRS-IS access and/or WSPR reporting.
-- Persist configuration to `~/.config/neo-rx/config.toml` (or mode-specific files) while protecting sensitive data.
+- Persist configuration to `~/.config/neo-rx/config.toml` while protecting sensitive data.
 - Prime support services (Direwolf for APRS, logging directories) and provide clear success/failure feedback.
 - Support reruns (`--reset`, `--non-interactive`) for headless or scripted environments.
-- Support multi-file configuration layering (`defaults.toml`, `aprs.toml`, `wspr.toml`).
 
 ## Preconditions
 - Host has Python 3.11+ with project virtual environment activated.
@@ -46,10 +45,7 @@ This document defines the interactive setup commands (`neo-rx aprs setup`, `neo-
    - Provide default APRS-IS server rotation (`noam.aprs2.net`) with option to override.
 
 5. **Configuration Persistence**
-   - Store collected data in:
-     - `~/.config/neo-rx/config.toml` (single-file mode, legacy)
-     - `~/.config/neo-rx/defaults.toml` (shared defaults)
-     - `~/.config/neo-rx/aprs.toml` or `~/.config/neo-rx/wspr.toml` (mode-specific overrides)
+   - Store collected data in `~/.config/neo-rx/config.toml`.
    - Passcode handling:
      - Prefer local keyring (Secret Service) via `keyring` lib; fall back to file storage with warning if keyring unavailable.
    - Include derived settings: detected tuner gain, sample rate, KISS host/port, timestamp of onboarding.

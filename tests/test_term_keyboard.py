@@ -2,7 +2,7 @@ import threading
 import time
 from queue import Queue
 
-from neo_core.term import start_keyboard_listener, process_commands, drain_command_queue
+from neo_core.term import start_keyboard_listener, process_commands
 
 
 def test_process_commands_dispatch_basic():
@@ -34,5 +34,4 @@ def test_start_keyboard_listener_stops_with_event():
     stop.set()
     time.sleep(0.05)
     # Ensure no residual commands in queue
-    drain_command_queue(q)
     assert q.empty()

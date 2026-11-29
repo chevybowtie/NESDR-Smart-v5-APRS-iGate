@@ -140,7 +140,7 @@ These settings allow reception of WSPR bands (80m, 40m, 30m, 10m) by shifting HF
   - `decoder.py` — wrapper for `wsprd` subprocess and parser
   - `uploader.py` — WSPRnet uploader (opt-in via `[wspr].uploader_enabled`)
   - `diagnostics.py` — upconverter heuristics and checks
-  - `calibrate.py` — ppm measurement and application logic
+  - `calibrate.py` — ppm estimation
   - `publisher.py` — MQTT publisher integration (uses telemetry abstraction)
 - `src/neo_wspr/commands/` — CLI command wiring (`listen.py`, `scan.py`, `calibrate.py`, `upload.py`, `diagnostics.py`)
 
@@ -157,34 +157,16 @@ heuristics:
 - Computation: the tool computes parts-per-million (ppm) correction by
   comparing the median observed frequency of decoded spots against an
   median SNR and observation count.
-- Library support: `src/neo_wspr/wspr/calibrate.py` provides `apply_ppm_to_radio(ppm)`
-  (applies a correction to an RTL-SDR tuner) and `persist_ppm_to_config(ppm, config_path=None)`
-  (safe-saves `ppm_correction` into `config.toml`, writing a timestamped backup
-  first under a `backups/` folder alongside the config file, e.g.
-  `config.toml.bak-YYYYMMDDTHHMMSSZ`).
-- **Current CLI behavior**: `neo-rx wspr calibrate` is not yet wired to `--apply`/`--write-config`
-  flags — it estimates the PPM offset from saved spots and logs the recommended
-  `ppm_correction` value for you to add to `config.toml` by hand. Applying/persisting
-  automatically from the CLI is tracked as a follow-up (see `docs/ROADMAP.md`).
+- **Current behaviour**: `neo-rx wspr calibrate` only estimates an offset from
+  saved spots and logs a suggested `ppm_correction`. It does not apply or save
+  it. See [Known problems](#known-problems): the estimate is not currently
+  meaningful.
 
 Example usage:
 
 ```bash
-# Estimate PPM offset from saved spots for a given band
-neo-rx wspr calibrate --band 20m
-
 # Use a specific spots file instead of the default data-dir location
 neo-rx wspr calibrate --samples /path/to/wspr_spots.jsonl --config /path/to/config.toml
-```
-
-Restore from backup (once a correction has been persisted, manually or via the library functions above):
-
-```bash
-# To inspect available backups:
-ls ~/.config/neo-rx/backups/
-
-# To restore the most recent backup for the active config:
-cp ~/.config/neo-rx/backups/config.toml.bak-YYYYMMDDTHHMMSSZ ~/.config/neo-rx/config.toml
 ```
 
 ## Decoder Approach
@@ -338,7 +320,7 @@ M6: Tests, docs, CI updates, optional Docker Compose example (2 days) ✓
 - Capture orchestration and band-scan with SNR metrics
 - MQTT publisher with on-disk buffering and reconnect/backoff
 - Diagnostics heuristics (frequency offset, SNR-based confidence)
-- Calibration with PPM estimation and safe config backups
+- Calibration with PPM estimation
 
 **M5 (WSPRnet Uploader):**
 - On-disk JSON-lines queue with atomic temp-file rewrite
@@ -365,24 +347,21 @@ M6: Tests, docs, CI updates, optional Docker Compose example (2 days) ✓
 | Uploader queue | 9 | Enqueue, drain, atomic rewrite, failures, limits |
 | Diagnostics | 10 | Freq offset, SNR patterns, multi-band, edge cases |
 | JSON outputs | 2 | `--scan --json`, `--upload --json` |
-| Config/calibration | 5 | Persist, backup creation, PPM application |
+| Calibration | | PPM estimation |
 | RTL-SDR compatibility | 7 | Patching, version handling, import fixes |
 
 ### Implementation Status
 
 All items originally tracked as stubs are now implemented:
 
-1. **`apply_ppm_to_radio(ppm)` in `calibrate.py`** ✅ **RESOLVED**
-   - Status: Implemented with RTL-SDR integration, error handling, and unit tests. Applies PPM correction to tuner in real-time.
-
-2. **`upload_spot(spot)` in `uploader.py`** ✅ **RESOLVED**
+1. **`upload_spot(spot)` in `uploader.py`** ✅ **RESOLVED**
    - Status: Submits spots to WSPRnet via an HTTPS GET request (`requests`), matching the `rtlsdr-wsprd` query-parameter contract. Queue, drain, retry/backoff, and heartbeat are all functional (`src/neo_wspr/wspr/uploader.py`).
 
-3. **`WsprCapture` real-time capture** ✅ **RESOLVED**
+2. **`WsprCapture` real-time capture** ✅ **RESOLVED**
    - Status: Fully implemented with RTL-SDR integration, threading for background capture, multi-band cycling (80m/40m/30m/10m), IQ sample capture, and piping to wsprd subprocess.
    - Features: Device detection, frequency tuning, 2-minute band cycles, error handling, and spot publishing to MQTT/JSON-lines.
 
-4. **External dependency: `wsprd` binary** ✅ **RESOLVED**
+3. **External dependency: `wsprd` binary** ✅ **RESOLVED**
    - Status: Binary bundled with the `neo-wspr` package (extracted from the WSJT-X deb package); no external installation required.
    - Implementation: `scripts/install_wsprd.sh` downloads and extracts the binary to `src/neo_wspr/wspr/bin/wsprd`.
 

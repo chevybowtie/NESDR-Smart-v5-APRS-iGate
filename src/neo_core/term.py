@@ -43,10 +43,6 @@ def status_label(level: ColorLevel, *, enabled: bool = True) -> str:
     return _color_wrap("[INFO   ]", "blue", enabled)
 
 
-def color_text(text: str, *, color: str = "blue", enabled: bool = True) -> str:
-    return _color_wrap(text, color, enabled)
-
-
 def start_keyboard_listener(
     stop_event: threading.Event,
     command_queue: Queue[str],
@@ -133,21 +129,6 @@ def start_keyboard_listener(
     thread = threading.Thread(target=worker, name=name, daemon=True)
     thread.start()
     return thread
-
-
-def drain_command_queue(queue: Queue[str]) -> list[str]:
-    """Drain all pending commands from the queue without blocking.
-
-    Returns:
-        List of command strings (single characters).
-    """
-    commands = []
-    while True:
-        try:
-            commands.append(queue.get_nowait())
-        except Empty:
-            break
-    return commands
 
 
 def process_commands(

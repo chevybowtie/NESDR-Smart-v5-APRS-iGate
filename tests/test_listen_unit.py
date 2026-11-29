@@ -11,6 +11,7 @@ from typing import cast
 
 from neo_aprs.aprs.kiss_client import KISSClient, KISSClientError
 from neo_aprs.commands import listen
+from neo_core import term
 
 
 def test_extract_station_from_message() -> None:
@@ -127,7 +128,7 @@ def test_start_keyboard_listener_reads_keys(monkeypatch) -> None:
             return "s" if self.calls == 1 else ""
 
     fake_stdin = FakeStdin()
-    monkeypatch.setattr(listen.sys, "stdin", fake_stdin)
+    monkeypatch.setattr(term.sys, "stdin", fake_stdin)
 
     select_calls = {"count": 0}
 
@@ -143,7 +144,7 @@ def test_start_keyboard_listener_reads_keys(monkeypatch) -> None:
     monkeypatch.setattr(termios, "tcsetattr", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(tty, "setcbreak", lambda _fd: None)
 
-    thread = listen._start_keyboard_listener(stop_event, command_queue)
+    thread = term.start_keyboard_listener(stop_event, command_queue)
     assert thread is not None
     thread.join(timeout=1)
     assert not thread.is_alive()

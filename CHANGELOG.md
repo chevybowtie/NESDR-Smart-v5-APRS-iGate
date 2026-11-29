@@ -34,6 +34,10 @@ All notable changes to this project will be documented in this file.
 - MQTT connects once instead of reporting a failed first attempt and connecting repeatedly, and an unreachable broker no longer stalls listener startup. Messages are queued until it connects.
 - The terminal is restored (echo on) however a listener exits, including Ctrl-C and startup failures.
 
+### Removed
+- Unused code: the configuration layering module, the `NESDRBackend` radio abstraction, empty telemetry modules, the WSPR PPM apply/persist helpers and capture-cycle method, the ADS-B Exchange configuration writer, and several unused helpers.
+- Documentation of multi-file configuration layering and `NEO_RX_*__*` environment overrides, which were never connected to the application.
+
 ## [0.5.1] - 2026-09-11
 
 ### Added

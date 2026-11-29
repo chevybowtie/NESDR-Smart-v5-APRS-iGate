@@ -14,7 +14,6 @@ import os
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterable
 
 LOG = logging.getLogger(__name__)
 
@@ -51,12 +50,6 @@ class OnDiskQueue:
     def list(self) -> list[Path]:
         files = [p for p in self.path.iterdir() if p.is_file() and p.suffix == ".json"]
         return sorted(files)
-
-    def dequeue_batch(self, limit: int | None = None) -> Iterable[Path]:
-        files = self.list()
-        if limit is not None:
-            files = files[:limit]
-        return files
 
     def remove(self, p: Path) -> None:
         try:

@@ -14,12 +14,9 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Optional, TYPE_CHECKING
+from typing import Callable, Optional
 
 from neo_core.rotation import RotatingJsonlWriter
-
-if TYPE_CHECKING:  # pragma: no cover - type-checking only
-    from neo_adsb.adsb.reporter import AdsbExchangeReporter
 
 LOG = logging.getLogger(__name__)
 
@@ -212,8 +209,7 @@ class Dump1090Client:
 class AdsbCapture:
     """Orchestrate ADS-B capture using dump1090/readsb backend.
 
-    This class manages a background thread that monitors dump1090 JSON output
-    and optionally reports to ADS-B Exchange.
+    This class manages a background thread that monitors dump1090 JSON output.
     """
 
     def __init__(
@@ -222,7 +218,6 @@ class AdsbCapture:
         poll_interval_s: float = 1.0,
         data_dir: Path | None = None,
         publisher: Optional[object] = None,
-        reporter: "AdsbExchangeReporter | None" = None,
         station_config: Optional[object] = None,
     ) -> None:
         self._client = Dump1090Client(
@@ -239,7 +234,6 @@ class AdsbCapture:
             self._aircraft_file, retention_env_var=AIRCRAFT_LOG_RETENTION_ENV_VAR
         )
         self._publisher = publisher
-        self._reporter = reporter
         self._station_config = station_config
         self._callbacks: list[Callable[[list[AircraftState]], None]] = []
         self._consecutive_empty = 0

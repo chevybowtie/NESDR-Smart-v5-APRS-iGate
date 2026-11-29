@@ -1,9 +1,8 @@
 """Calibration helpers for WSPR.
 
 Helpers to estimate frequency offset from observed decoded spots and
-convert that offset into parts-per-million (ppm) which can be applied
-to the radio driver. Includes a small JSON-lines loader useful for
-post-processing captured spot files.
+convert that offset into parts-per-million (ppm). Includes a small
+JSON-lines loader useful for post-processing captured spot files.
 """
 
 from __future__ import annotations
@@ -24,107 +23,6 @@ def compute_ppm_from_offset(freq_hz: float, offset_hz: float) -> float:
     ppm = (offset_hz / freq_hz) * 1_000_000.0
     LOG.debug("Computed ppm=%s from freq=%s offset=%s", ppm, freq_hz, offset_hz)
     return ppm
-
-
-def apply_ppm_to_radio(ppm: float) -> None:
-    """Apply ppm correction to the radio driver (requires implementation)."""
-    from neo_core._compat.rtlsdr import prepare_rtlsdr
-
-    # Prepare RTL-SDR with compatibility patches
-    prepare_rtlsdr()
-
-    try:
-        from rtlsdr import RtlSdr
-    except ImportError as exc:
-        LOG.error("RTL-SDR library not available: %s", exc)
-        raise RuntimeError("RTL-SDR driver unavailable") from exc
-
-    try:
-        # Check for available devices
-        device_count = RtlSdr.get_device_count()  # type: ignore[attr-defined]
-        if device_count == 0:
-            raise RuntimeError("No RTL-SDR devices found")
-
-        sdr = RtlSdr()  # type: ignore[operator]
-        try:
-            # Apply PPM correction
-            sdr.set_ppm_offset(int(round(ppm)))  # type: ignore[attr-defined]
-            LOG.info("Applied ppm correction %s to RTL-SDR device", ppm)
-        finally:
-            sdr.close()
-    except Exception as exc:
-        LOG.error("Failed to apply ppm correction to RTL-SDR: %s", exc)
-        raise RuntimeError(f"RTL-SDR ppm application failed: {exc}") from exc
-
-
-def persist_ppm_to_config(ppm: float, config_path: str | None = None) -> None:
-    """Persist computed ppm into the station configuration file.
-
-    Writes the rounded integer `ppm_correction` into the `StationConfig`
-    and saves it to `config_path` if provided or the default config
-    location otherwise.
-    """
-    try:
-        from neo_core import config as config_module
-    except Exception:
-        LOG.error("Configuration module unavailable; cannot write ppm to config")
-        raise RuntimeError("Configuration module not available")
-
-    try:
-        cfg = (
-            config_module.load_config(config_path)
-            if config_path
-            else config_module.load_config()
-        )
-        cfg.ppm_correction = int(round(float(ppm)))
-
-        # Resolve the real target config path we will write to
-        try:
-            target_path = (
-                config_module.resolve_config_path()
-                if config_path is None
-                else Path(config_path)
-            )
-        except Exception:
-            target_path = Path(config_path) if config_path else None
-
-        # Create an automatic timestamped backup of existing config, if present
-        try:
-            import shutil
-            from neo_core.timeutils import utc_timestamp
-
-            if target_path is not None and target_path.exists():
-                # use a dedicated backups directory under the config dir
-                try:
-                    cfg_dir = target_path.parent
-                    backups_dir = cfg_dir / "backups"
-                    backups_dir.mkdir(parents=True, exist_ok=True)
-                except Exception:
-                    backups_dir = target_path.parent
-
-                ts = utc_timestamp()
-                backup = backups_dir / (target_path.name + f".bak-{ts}")
-                try:
-                    shutil.copy(target_path, backup)
-                    LOG.info("Created config backup: %s", backup)
-                except Exception:
-                    LOG.exception("Failed to create config backup for %s", target_path)
-        except Exception:
-            LOG.exception("Unexpected error while attempting to create config backup")
-
-        config_module.save_config(cfg, config_path)
-        try:
-            cfg_path_repr = (
-                str(target_path) if target_path is not None else str(config_path)
-            )
-        except Exception:
-            cfg_path_repr = str(config_path)
-        LOG.info(
-            "Saved ppm_correction=%s to config %s", cfg.ppm_correction, cfg_path_repr
-        )
-    except Exception:
-        LOG.exception("Failed to persist ppm to config")
-        raise
 
 
 def estimate_offset_from_spots(

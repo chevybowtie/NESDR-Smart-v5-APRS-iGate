@@ -12,7 +12,7 @@ import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Iterable, Optional, TYPE_CHECKING
+from typing import Iterable, Optional, TYPE_CHECKING
 
 from neo_core.rotation import RotatingJsonlWriter
 
@@ -21,8 +21,6 @@ if TYPE_CHECKING:  # pragma: no cover - type-checking only
 
 LOG = logging.getLogger(__name__)
 
-
-CaptureFunc = Callable[[int, int], Iterable[bytes | str]]
 
 # `wspr_spots.jsonl` rotates weekly; override the retention window (in
 # weeks) via this environment variable. See HARDENING.md item 6.
@@ -451,34 +449,6 @@ class WsprCapture:
         self._publish_spot(enriched)
         self._maybe_enqueue_spot(enriched, missing_for_queue)
         return enriched
-
-    def run_capture_cycle(self, capture_fn: CaptureFunc) -> list[dict]:
-        """Run a single capture for each configured band using `capture_fn`.
-
-        For each band, call `capture_fn(band_hz, duration_s)`, feed the
-        resulting lines to the decoder, append spots to the local JSON-lines
-        file, and publish via the configured publisher (if present).
-
-        Returns the list of parsed spot dicts from this cycle.
-        """
-        from .decoder import WsprDecoder
-
-        decoder = WsprDecoder()
-        all_spots: list[dict] = []
-
-        for band in self.bands_hz:
-            LOG.info("Capturing band %s for %ss", band, self.capture_duration_s)
-            try:
-                lines = capture_fn(band, self.capture_duration_s)
-            except Exception:
-                LOG.exception("capture_fn failed for band %s", band)
-                continue
-
-            for spot in decoder.decode_stream(lines):
-                enriched = self._handle_spot(spot, band)
-                all_spots.append(enriched)
-
-        return all_spots
 
     def _persist_spot(self, spot: dict) -> None:
         try:

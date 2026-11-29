@@ -439,55 +439,6 @@ def _prompt_yes_no(message: str, *, default: bool) -> bool:
         logger.warning("Please answer 'y' or 'n'")
 
 
-# Backward-compatible public alias for tests
-def prompt_yes_no(
-    message: str,
-    *,
-    default: bool,
-    input_func: Callable[[str], str] | None = None,
-    echo: Callable[[str], None] | None = None,
-) -> bool:
-    # Use injected input/echo if provided
-    if input_func is None and echo is None:
-        return _prompt_yes_no(message, default=default)
-    # Minimal reimplementation using injected functions
-    inp = input_func or input
-    log = echo or (lambda msg: logger.warning("%s", msg))
-    suffix = " [Y/n]" if default else " [y/N]"
-    while True:
-        response = inp(f"{message}{suffix}: ").strip().lower()
-        if not response:
-            return default
-        if response in {"y", "yes"}:
-            return True
-        if response in {"n", "no"}:
-            return False
-        log("Please answer 'y' or 'n'")
-
-
-class _PromptSession:
-    def __init__(
-        self,
-        existing: StationConfig | None,
-        *,
-        input_func: Callable[[str], str] | None = None,
-        echo: Callable[[str], None] | None = None,
-        secret_func: Callable[[str], str] | None = None,
-    ) -> None:
-        self.prompt = _Prompt(
-            existing, input_func=input_func, echo=echo, secret_func=secret_func
-        )
-
-    def ask_yes_no(self, message: str, default: bool) -> bool:
-        # Delegate to public prompt_yes_no with injected functions
-        return prompt_yes_no(
-            message,
-            default=default,
-            input_func=self.prompt._input,
-            echo=self.prompt._echo,
-        )
-
-
 def _offer_hardware_validation(config: StationConfig) -> None:
     message = "Run a quick SDR/Direwolf validation now?"
     if not _prompt_yes_no(message, default=False):

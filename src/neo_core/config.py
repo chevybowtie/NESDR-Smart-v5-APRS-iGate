@@ -78,11 +78,6 @@ def _preferred_data_dir() -> Path:
     return _xdg_path("XDG_DATA_HOME", default) / CONFIG_DIR_NAME
 
 
-def _legacy_data_dir() -> Path:
-    default = Path.home() / ".local" / "share"
-    return _xdg_path("XDG_DATA_HOME", default) / LEGACY_CONFIG_DIR_NAME
-
-
 def _sanitize_instance_id(value: str) -> str:
     """Return a filesystem-friendly instance id (letters, digits, . _ -).
 

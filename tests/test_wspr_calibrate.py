@@ -1,13 +1,10 @@
 import pytest
-from unittest.mock import patch, MagicMock
 from pathlib import Path
 import json
 import tempfile
 
 from neo_wspr.wspr.calibrate import (
     compute_ppm_from_offset,
-    apply_ppm_to_radio,
-    persist_ppm_to_config,
     estimate_offset_from_spots,
     load_spots_from_jsonl,
 )
@@ -25,63 +22,6 @@ class TestComputePpmFromOffset:
     def test_zero_freq_raises(self):
         with pytest.raises(ValueError, match="freq_hz must be non-zero"):
             compute_ppm_from_offset(0, 100)
-
-
-class TestApplyPpmToRadio:
-    @patch("rtlsdr.RtlSdr")
-    def test_successful_application(self, mock_rtlsdr_cls):
-        mock_sdr = MagicMock()
-        mock_rtlsdr_cls.return_value = mock_sdr
-        mock_rtlsdr_cls.get_device_count.return_value = 1
-
-        apply_ppm_to_radio(15.7)
-
-        mock_rtlsdr_cls.get_device_count.assert_called_once()
-        mock_rtlsdr_cls.assert_called_once()
-        mock_sdr.set_ppm_offset.assert_called_once_with(16)  # rounded
-        mock_sdr.close.assert_called_once()
-
-    @patch("rtlsdr.RtlSdr")
-    def test_no_devices_found(self, mock_rtlsdr_cls):
-        mock_rtlsdr_cls.get_device_count.return_value = 0
-
-        with pytest.raises(RuntimeError, match="No RTL-SDR devices found"):
-            apply_ppm_to_radio(10.0)
-
-    def test_import_error(self):
-        import builtins
-
-        original_import = builtins.__import__
-
-        def mock_import(name, *args, **kwargs):
-            if name == "rtlsdr":
-                raise ImportError("No module")
-            return original_import(name, *args, **kwargs)
-
-        with patch("builtins.__import__", side_effect=mock_import):
-            with pytest.raises(RuntimeError, match="RTL-SDR driver unavailable"):
-                apply_ppm_to_radio(10.0)
-
-    @patch("rtlsdr.RtlSdr")
-    def test_device_error(self, mock_rtlsdr_cls):
-        mock_rtlsdr_cls.get_device_count.side_effect = Exception("USB error")
-
-        with pytest.raises(RuntimeError, match="RTL-SDR ppm application failed"):
-            apply_ppm_to_radio(10.0)
-
-
-class TestPersistPpmToConfig:
-    @patch("neo_core.config", create=True)
-    def test_successful_persist(self, mock_config):
-        mock_cfg = MagicMock()
-        mock_config.load_config.return_value = mock_cfg
-        mock_config.resolve_config_path.return_value = Path("/fake/config.toml")
-        mock_config.save_config = MagicMock()
-
-        persist_ppm_to_config(12.3)
-
-        assert mock_cfg.ppm_correction == 12
-        mock_config.save_config.assert_called_once_with(mock_cfg, None)
 
 
 class TestEstimateOffsetFromSpots:

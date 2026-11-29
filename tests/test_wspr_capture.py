@@ -38,7 +38,17 @@ def _station_cfg(**overrides):
     return StationConfig(**base)
 
 
-def test_run_capture_cycle_enriches_spots(tmp_path: Path):
+def _run_cycle(capture: WsprCapture, capture_fn) -> list[dict]:
+    """Decode fixture lines for each band and pass every spot through the pipeline."""
+    decoder = decoder_module.WsprDecoder()
+    return [
+        capture._handle_spot(spot, band)
+        for band in capture.bands_hz
+        for spot in decoder.decode_stream(capture_fn(band, capture.capture_duration_s))
+    ]
+
+
+def test_handled_spots_are_enriched(tmp_path: Path):
     data_dir = tmp_path / "data"
     cfg = _station_cfg()
     cap = WsprCapture(
@@ -48,7 +58,7 @@ def test_run_capture_cycle_enriches_spots(tmp_path: Path):
         station_config=cfg,
     )
     cap.start()
-    spots = cap.run_capture_cycle(fake_capture_fn)
+    spots = _run_cycle(cap, fake_capture_fn)
     cap.stop()
 
     assert len(spots) == 2
@@ -80,7 +90,7 @@ def test_capture_enqueues_when_metadata_present(tmp_path: Path):
         uploader=uploader,
     )
     cap.start()
-    cap.run_capture_cycle(fake_capture_fn)
+    _run_cycle(cap, fake_capture_fn)
     cap.stop()
 
     assert len(uploader.enqueued) == 2
@@ -99,7 +109,7 @@ def test_capture_skips_enqueue_without_grid(tmp_path: Path):
         uploader=uploader,
     )
     cap.start()
-    cap.run_capture_cycle(fake_capture_fn)
+    _run_cycle(cap, fake_capture_fn)
     cap.stop()
 
     assert uploader.enqueued == []
@@ -159,8 +169,7 @@ def test_capture_loop_tunes_reads_and_decodes_one_band(
 
     This is the code that actually talks to pyrtlsdr (set_center_freq,
     set_sample_rate, set_gain, read_samples, close) and previously had no
-    coverage at all -- run_capture_cycle() (tested above) bypasses it
-    entirely via an injected capture_fn. Mocks the rtlsdr binding and the
+    coverage at all -- the spot handling tests above bypass it entirely. Mocks the rtlsdr binding and the
     wsprd decoder so the test is deterministic and needs no hardware.
     """
     # _capture_loop() logs at INFO before reaching the fake-time sequence below,

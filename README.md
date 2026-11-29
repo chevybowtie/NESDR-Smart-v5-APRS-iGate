@@ -8,7 +8,6 @@ Features:
 - **WSPR monitoring (experimental, not yet working)**: Multi-band propagation tracking with WSPRnet integration; see [known problems](docs/wspr.md#known-problems)
 - **ADS-B monitoring**: Aircraft tracking with optional ADS-B Exchange reporting
 - **Concurrent operation**: Run APRS, WSPR, and ADS-B simultaneously on different SDRs
-- **Config layering**: Multi-file configuration with precedence (defaults < mode < env < CLI)
 - **Per-instance isolation**: Independent data/log directories via `--instance-id`
 - **Multi-package architecture**: Modular design with separate packages for core, telemetry, APRS, WSPR, and ADS-B functionality
 
@@ -140,14 +139,9 @@ During setup you will be asked for:
 
 The wizard writes `config.toml` to `~/.config/neo-rx/` (override via `NEO_RX_CONFIG_PATH`) and can render `direwolf.conf` plus run a quick hardware validation. Re-run with `--reset` to overwrite an existing config.
 
-### Configuration layering
+### Which configuration is used
 
-Neo-RX supports multi-file configuration with precedence:
-
-1. `~/.config/neo-rx/defaults.toml` - Shared defaults
-2. `~/.config/neo-rx/aprs.toml` or `~/.config/neo-rx/wspr.toml` - Mode-specific overrides
-3. Environment variables (e.g., `NEO_RX_APRS__SERVER=localhost`)
-4. CLI flags (e.g., `--config`, `--data-dir`, `--instance-id`)
+All modes read a single TOML file, `~/.config/neo-rx/config.toml` by default. Choose another with `--config PATH` or the `NEO_RX_CONFIG_PATH` environment variable. Files such as `defaults.toml` or `aprs.toml` are not read, and individual settings cannot be overridden with environment variables.
 
 To validate an existing configuration without prompts, use the non-interactive mode:
 
@@ -506,15 +500,6 @@ enabled = true           # set true to publish
 host = "localhost"       # broker host
 port = 1883              # broker port
 topic = "neo_rx/{mode}"  # optional base topic; modes override
-```
-
-If you prefer environment variables, you can also set:
-
-```bash
-export NEO_RX_MQTT__ENABLED=true
-export NEO_RX_MQTT__HOST=localhost
-export NEO_RX_MQTT__PORT=1883
-export NEO_RX_MQTT__TOPIC=neo_rx/{mode}
 ```
 
 ### APRS

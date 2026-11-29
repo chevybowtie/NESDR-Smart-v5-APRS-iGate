@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from typing import Iterator
-
 import pytest
 
 from neo_aprs.commands import setup
@@ -90,40 +88,6 @@ def test_prompt_secret_handles_defaults_and_mismatch() -> None:
     changed = prompt.secret("Passcode")
     assert changed == "second"
     assert "Passcodes do not match" in echoes[0]
-
-
-def test_prompt_session_ask_yes_no_uses_injected_functions() -> None:
-    responses = iter(["yes"])
-    echoed: list[str] = []
-
-    session = setup._PromptSession(
-        None,
-        input_func=lambda _: next(responses),
-        echo=lambda message: echoed.append(message),
-        secret_func=lambda _: "ignored",
-    )
-
-    assert session.ask_yes_no("Continue?", default=False) is True
-    assert session.prompt is session.prompt  # cached instance reuse
-
-
-def test_prompt_yes_no_invalid_then_default(monkeypatch, capsys) -> None:
-    responses: Iterator[str] = iter(["maybe", ""])
-
-    def fake_input(_: str) -> str:
-        return next(responses)
-
-    echo_messages: list[str] = []
-
-    result = setup.prompt_yes_no(
-        "Proceed?",
-        default=True,
-        input_func=fake_input,
-        echo=lambda message: echo_messages.append(message),
-    )
-
-    assert result is True
-    assert "Please answer" in echo_messages[0]
 
 
 def test_format_prompt_and_parse_helpers() -> None:

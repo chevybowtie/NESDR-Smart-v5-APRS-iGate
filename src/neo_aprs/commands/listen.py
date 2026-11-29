@@ -13,7 +13,6 @@ import threading
 import time
 import wave
 from dataclasses import dataclass
-import sys  # noqa: F401 - accessed by tests via neo_aprs.commands.listen.sys
 from datetime import datetime, timedelta, timezone
 from argparse import Namespace
 from pathlib import Path
@@ -748,16 +747,6 @@ def _append_q_construct(
     new_path = path_parts + [q_type, igate_callsign.upper()]
     combined = ",".join([dest] + new_path)
     return f"{src}>{combined}:{info}"
-
-
-# Backward compatibility: tests rely on _start_keyboard_listener existing.
-# Delegate to shared implementation in neo_core.term.
-def _start_keyboard_listener(
-    stop_event: threading.Event, command_queue: "Queue[str]"
-) -> threading.Thread | None:  # pragma: no cover - thin wrapper
-    from neo_core.term import start_keyboard_listener as _delegate
-
-    return _delegate(stop_event, command_queue, name="neo-rx-aprs-keyboard")
 
 
 def _resolve_direwolf_config(config_dir: Path) -> Optional[Path]:
