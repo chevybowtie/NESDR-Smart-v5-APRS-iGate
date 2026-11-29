@@ -62,50 +62,79 @@ def _find_aircraft_json() -> str:
 
 def run_listen(args: Namespace) -> int:
     """Start ADS-B monitoring loop: read dump1090 JSON → display → optional MQTT."""
-    cfg_path = getattr(args, "config", None)
-    cfg = None
-    try:
-        if cfg_path:
-            cfg = config_module.load_config(cfg_path)
-        else:
-            cfg = config_module.load_config()
-    except Exception:
-        LOG.warning("Failed to load configuration; using defaults")
+    cfg = _load_optional_config(args)
 
     data_dir = config_module.get_mode_data_dir("adsb")
     data_dir.mkdir(parents=True, exist_ok=True)
+    _ensure_file_logging()
+    json_path = _resolve_json_path(args, cfg)
 
-    # Ensure per-mode file logging is active (in case CLI didn't configure it)
+    LOG.info("Starting ADS-B monitoring")
+    LOG.info("JSON source: %s", json_path)
+    LOG.info("Note: ADS-B mode uses dump1090/readsb; neo-rx does not control the SDR")
+    LOG.info("ADS-B data directory: %s", data_dir)
+    LOG.info("Application logs: %s", config_module.get_logs_dir("adsb") / "neo-rx.log")
+
+    if not _check_json_source(json_path):
+        return 1
+
+    publisher = _start_publisher(cfg)
+
+    from neo_adsb.adsb.capture import AdsbCapture
+
+    capture = AdsbCapture(
+        json_path=json_path,
+        poll_interval_s=getattr(args, "poll_interval", 1.0),
+        data_dir=data_dir,
+        publisher=publisher,
+        station_config=cfg,
+    )
+    monitor = _TrafficMonitor(quiet=getattr(args, "quiet", False))
+    capture.add_callback(monitor.on_aircraft)
+    _run_until_stopped(capture, monitor)
+    return 0
+
+
+def _load_optional_config(args: Namespace):
+    """Return the station configuration, or None if it cannot be loaded."""
+    cfg_path = getattr(args, "config", None)
+    try:
+        if cfg_path:
+            return config_module.load_config(cfg_path)
+        return config_module.load_config()
+    except Exception:
+        LOG.warning("Failed to load configuration; using defaults")
+        return None
+
+
+def _ensure_file_logging() -> None:
+    """Ensure per-mode file logging is active, in case the CLI did not set it up."""
     try:
         log_dir = config_module.get_logs_dir("adsb")
         log_dir.mkdir(parents=True, exist_ok=True)
         log_file = log_dir / "neo-rx.log"
-        has_file_handler = False
-        root_logger = logging.getLogger()
-        for h in list(root_logger.handlers) + list(LOG.handlers):
-            try:
-                from logging import FileHandler
-
-                if isinstance(h, FileHandler):
-                    # If any FileHandler already targets our adsb log file, keep it
-                    if getattr(h, "baseFilename", None) == str(log_file):
-                        has_file_handler = True
-                        break
-            except Exception:
-                continue
-        if not has_file_handler:
-            fh = logging.FileHandler(log_file, encoding="utf-8")
-            fmt = logging.Formatter(
-                "%(asctime)sZ %(message)s", datefmt="%Y-%m-%dT%H:%M:%S"
-            )
-            fmt.converter = time.gmtime
-            fh.setFormatter(fmt)
-            root_logger.addHandler(fh)
+        handlers = list(logging.getLogger().handlers) + list(LOG.handlers)
+        # If any FileHandler already targets our adsb log file, keep it
+        if any(
+            isinstance(handler, logging.FileHandler)
+            and getattr(handler, "baseFilename", None) == str(log_file)
+            for handler in handlers
+        ):
+            return
+        file_handler = logging.FileHandler(log_file, encoding="utf-8")
+        formatter = logging.Formatter(
+            "%(asctime)sZ %(message)s", datefmt="%Y-%m-%dT%H:%M:%S"
+        )
+        formatter.converter = time.gmtime
+        file_handler.setFormatter(formatter)
+        logging.getLogger().addHandler(file_handler)
     except Exception:
         # Continue without file logging if setup fails
         pass
 
-    # Determine JSON path from args or config, with auto-detection
+
+def _resolve_json_path(args: Namespace, cfg) -> str:
+    """Pick aircraft.json from the arguments or config, else auto-detect it."""
     json_path = getattr(args, "json_path", None)
     if not json_path and cfg:
         json_path = getattr(cfg, "adsb_json_path", None)
@@ -116,14 +145,11 @@ def run_listen(args: Namespace) -> int:
             LOG.debug("Configured path %s not found; auto-detecting", json_path)
         json_path = _find_aircraft_json()
         LOG.info("Auto-detected aircraft.json: %s", json_path)
+    return json_path
 
-    LOG.info("Starting ADS-B monitoring")
-    LOG.info("JSON source: %s", json_path)
-    LOG.info("Note: ADS-B mode uses dump1090/readsb; neo-rx does not control the SDR")
-    LOG.info("ADS-B data directory: %s", data_dir)
-    LOG.info("Application logs: %s", config_module.get_logs_dir("adsb") / "neo-rx.log")
 
-    # Validate JSON file exists and check freshness
+def _check_json_source(json_path: str) -> bool:
+    """Log whether the decoder's output exists and is fresh; False if missing."""
     json_file = Path(json_path)
     if not json_file.exists():
         LOG.error("aircraft.json not found at %s", json_path)
@@ -131,7 +157,7 @@ def run_listen(args: Namespace) -> int:
             "Is readsb/dump1090 running? Check: systemctl status readsb dump1090-fa"
         )
         LOG.error("Detected decoders: systemctl list-units 'dump1090*' 'readsb*'")
-        return 1
+        return False
 
     try:
         stat = json_file.stat()
@@ -147,73 +173,69 @@ def run_listen(args: Namespace) -> int:
             )
     except Exception as exc:
         LOG.warning("Could not stat %s: %s", json_path, exc)
+    return True
 
-    # Set up publisher if MQTT is enabled
-    publisher = None
-    if cfg and getattr(cfg, "mqtt_enabled", False):
-        try:
-            from neo_adsb.adsb.capture import DEFAULT_MQTT_TOPIC
-            from neo_telemetry.mqtt_publisher import MqttPublisher
 
-            # Unset options are present on the config as None.
-            host = getattr(cfg, "mqtt_host", None) or "127.0.0.1"
-            port = getattr(cfg, "mqtt_port", None) or 1883
-            publisher = MqttPublisher(host=host, port=port)
-            publisher.topic = getattr(cfg, "mqtt_topic", None) or DEFAULT_MQTT_TOPIC
-            LOG.info(
-                "MQTT: connecting to %s:%s, topic=%s", host, port, publisher.topic
-            )
-            if publisher.connect():
-                LOG.info("MQTT: connected; publishing enabled")
-        except Exception:
-            LOG.exception("Failed to create/connect publisher; continuing without")
-            publisher = None
+def _start_publisher(cfg):
+    """Return a started MQTT publisher if MQTT is enabled, otherwise None."""
+    if not (cfg and getattr(cfg, "mqtt_enabled", False)):
+        return None
+    try:
+        from neo_adsb.adsb.capture import DEFAULT_MQTT_TOPIC
+        from neo_telemetry.mqtt_publisher import MqttPublisher
 
-    from neo_adsb.adsb.capture import AdsbCapture
+        # Unset options are present on the config as None.
+        host = getattr(cfg, "mqtt_host", None) or "127.0.0.1"
+        port = getattr(cfg, "mqtt_port", None) or 1883
+        publisher = MqttPublisher(host=host, port=port)
+        publisher.topic = getattr(cfg, "mqtt_topic", None) or DEFAULT_MQTT_TOPIC
+        LOG.info("MQTT: connecting to %s:%s, topic=%s", host, port, publisher.topic)
+        if publisher.connect():
+            LOG.info("MQTT: connected; publishing enabled")
+        return publisher
+    except Exception:
+        LOG.exception("Failed to create/connect publisher; continuing without")
+        return None
 
-    capture = AdsbCapture(
-        json_path=json_path,
-        poll_interval_s=getattr(args, "poll_interval", 1.0),
-        data_dir=data_dir,
-        publisher=publisher,
-        station_config=cfg,
-    )
 
-    # Statistics tracking
-    unique_aircraft_cap = _resolve_unique_aircraft_cap()
-    stats = {
-        "total_aircraft": 0,
-        "unique_aircraft_count": 0,
+class _TrafficMonitor:
+    """Show live traffic and keep session totals for the keyboard commands."""
+
+    def __init__(self, *, quiet: bool) -> None:
+        self._quiet = quiet
         # Bounded LRU membership set; see UNIQUE_AIRCRAFT_CAP_ENV_VAR above.
-        "_unique_aircraft_seen": OrderedDict(),
-        "start_time": datetime.now(timezone.utc),
-        "display_paused": False,
-        "pause_until": 0.0,
-    }
+        self._seen: OrderedDict[str, None] = OrderedDict()
+        self._seen_cap = _resolve_unique_aircraft_cap()
+        self._unique_count = 0
+        self._current_count = 0
+        self._start_time = datetime.now(timezone.utc)
+        self._pause_until = 0.0
 
-    def _on_aircraft(aircraft_list):
+    def on_aircraft(self, aircraft_list: list) -> None:
         """Callback for aircraft updates."""
-        nonlocal stats
-        stats["total_aircraft"] = len(aircraft_list)
-        seen = stats["_unique_aircraft_seen"]
-        for ac in aircraft_list:
-            if ac.hex_id in seen:
-                seen.move_to_end(ac.hex_id)
-                continue
-            seen[ac.hex_id] = None
-            stats["unique_aircraft_count"] += 1
-            if len(seen) > unique_aircraft_cap:
-                seen.popitem(last=False)
+        self._current_count = len(aircraft_list)
+        for aircraft in aircraft_list:
+            self._remember(aircraft.hex_id)
 
         # Display aircraft only if not paused
-        if aircraft_list and not getattr(args, "quiet", False):
-            if not stats["display_paused"] and time.monotonic() > stats["pause_until"]:
+        if aircraft_list and not self._quiet:
+            if time.monotonic() > self._pause_until:
                 _display_aircraft(aircraft_list)
 
-    def _emit_version() -> None:
+    def _remember(self, hex_id: str) -> None:
+        """Count an aircraft the first time it is seen."""
+        if hex_id in self._seen:
+            self._seen.move_to_end(hex_id)
+            return
+        self._seen[hex_id] = None
+        self._unique_count += 1
+        if len(self._seen) > self._seen_cap:
+            self._seen.popitem(last=False)
+
+    def show_version(self) -> None:
         """Display the neo-rx version."""
         # Pause display updates for 3 seconds
-        stats["pause_until"] = time.monotonic() + 3.0
+        self._pause_until = time.monotonic() + 3.0
         try:
             import neo_core
 
@@ -222,40 +244,45 @@ def run_listen(args: Namespace) -> int:
         except ImportError:
             print(f"\n{'=' * 40}\nneo-rx\n{'=' * 40}\n", flush=True)
 
-    capture.add_callback(_on_aircraft)
+    def show_summary(self) -> None:
+        """Display session totals."""
+        # Pause display updates for 5 seconds
+        self._pause_until = time.monotonic() + 5.0
+        _quieten_logging(5.0)
+        runtime = datetime.now(timezone.utc) - self._start_time
+        print(
+            f"\n{'=' * 50}\n"
+            f"ADS-B activity summary\n"
+            f"Runtime: {runtime}\n"
+            f"Current aircraft: {self._current_count}\n"
+            f"Unique aircraft seen: {self._unique_count}\n"
+            f"{'=' * 50}\n",
+            flush=True,
+        )
 
-    # Minimal keyboard listener for interactive commands
+
+def _quieten_logging(seconds: float) -> None:
+    """Temporarily suppress INFO/DEBUG logs to avoid MQTT noise on screen."""
+    root_logger = logging.getLogger()
+    original_level = root_logger.level
+    root_logger.setLevel(logging.WARNING)
+    threading.Timer(seconds, lambda: root_logger.setLevel(original_level)).start()
+
+
+def _run_until_stopped(capture, monitor: _TrafficMonitor) -> None:
+    """Run the capture, handling key presses, until quit or interrupted."""
     stop_event = threading.Event()
     command_queue: "Queue[str]" = Queue()
     kb_thread = start_keyboard_listener(
         stop_event, command_queue, name="neo-rx-adsb-keyboard"
     )
 
-    def _emit_summary() -> None:
-        # Pause display updates for 5 seconds
-        stats["pause_until"] = time.monotonic() + 5.0
-        # Temporarily suppress INFO/DEBUG logs to avoid MQTT noise in summary
-        root_logger = logging.getLogger()
-        original_level = root_logger.level
-        root_logger.setLevel(logging.WARNING)
+    def _quit() -> None:
+        print("\nExiting ADS-B monitor...\n", flush=True)
+        stop_event.set()
+        capture.stop()
 
-        # Schedule restoration after the pause period
-        def restore_level():
-            root_logger.setLevel(original_level)
-
-        timer = threading.Timer(5.0, restore_level)
-        timer.start()
-
-        runtime = datetime.now(timezone.utc) - stats["start_time"]
-        print(
-            f"\n{'=' * 50}\n"
-            f"ADS-B activity summary\n"
-            f"Runtime: {runtime}\n"
-            f"Current aircraft: {stats['total_aircraft']}\n"
-            f"Unique aircraft seen: {stats['unique_aircraft_count']}\n"
-            f"{'=' * 50}\n",
-            flush=True,
-        )
+    commands = {"q": _quit, "v": monitor.show_version, "s": monitor.show_summary}
 
     capture.start()
     print("\nADS-B monitoring started. Press 's' for summary, 'q' to quit.\n")
@@ -267,18 +294,7 @@ def run_listen(args: Namespace) -> int:
     try:
         while capture.is_running() and not stop_event.is_set():
             time.sleep(1)
-            process_commands(
-                command_queue,
-                {
-                    "q": lambda: (
-                        print("\nExiting ADS-B monitor...\n", flush=True),
-                        stop_event.set(),
-                        capture.stop(),
-                    ),
-                    "v": _emit_version,
-                    "s": _emit_summary,
-                },
-            )
+            process_commands(command_queue, commands)
     except KeyboardInterrupt:
         LOG.info("ADS-B monitoring interrupted by user")
     finally:
@@ -286,8 +302,6 @@ def run_listen(args: Namespace) -> int:
         stop_event.set()
         if kb_thread and kb_thread.is_alive():
             kb_thread.join(timeout=1)
-
-    return 0
 
 
 def _display_aircraft(aircraft_list: list) -> None:

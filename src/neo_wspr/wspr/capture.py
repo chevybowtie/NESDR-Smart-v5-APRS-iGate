@@ -12,7 +12,7 @@ import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterable, Optional, TYPE_CHECKING
+from typing import Any, Iterable, Optional, TYPE_CHECKING
 
 from neo_core.rotation import RotatingJsonlWriter
 
@@ -28,6 +28,10 @@ SPOTS_LOG_RETENTION_ENV_VAR = "NEO_RX_WSPR_LOG_RETENTION_WEEKS"
 
 DEFAULT_MQTT_TOPIC = "neo_rx/wspr/spots"
 
+_SAMPLE_RATE_HZ = 1_200_000  # Standard for WSPR
+# Large reads improve throughput with some rtlsdr bindings.
+_CHUNK_SAMPLES = 16384
+
 
 def _encode_iq_samples(samples: Iterable[complex]) -> bytes:
     """Encode complex SDR samples as interleaved signed 16-bit IQ bytes."""
@@ -35,6 +39,113 @@ def _encode_iq_samples(samples: Iterable[complex]) -> bytes:
         int(sample.real * 32767).to_bytes(2, "little", signed=True)
         + int(sample.imag * 32767).to_bytes(2, "little", signed=True)
         for sample in samples
+    )
+
+
+def _load_sdr_driver():
+    """Return the RTL-SDR driver class, or None if the library is unavailable."""
+    try:
+        from rtlsdr import RtlSdrAio as RtlSdr
+    except ImportError:
+        try:
+            from rtlsdr import RtlSdr
+        except ImportError as exc:
+            LOG.error("RTL-SDR library not available: %s", exc)
+            return None
+    return RtlSdr
+
+
+def _has_device(driver) -> bool:
+    """True if at least one SDR is present, or the driver cannot say."""
+    try:
+        device_count = driver.get_device_count()
+    except AttributeError:
+        # Some versions don't have get_device_count, assume available
+        return True
+    return bool(device_count != 0)
+
+
+def _log_clock_status() -> None:
+    """Warn if the system clock is obviously wrong; WSPR needs accurate time."""
+    now = datetime.now()
+    if now.year < 2024:
+        LOG.warning(
+            "System time appears to be incorrect (year %d). WSPR synchronization requires accurate system time within seconds. Please configure NTP (e.g., 'sudo apt install ntp' and 'sudo systemctl enable ntp').",
+            now.year,
+        )
+    else:
+        LOG.info(
+            "System time appears reasonable. For optimal WSPR reception, ensure NTP synchronization: 'timedatectl status' should show 'NTP synchronized: yes'"
+        )
+
+
+def _seconds_until_slot(now: float) -> int:
+    """Seconds from ``now`` to the start of the next even minute (1 to 120)."""
+    seconds_since_epoch = int(now)
+    current_minute = (seconds_since_epoch // 60) % 60
+    seconds_into_minute = seconds_since_epoch % 60
+    if current_minute % 2 == 0:
+        # Already at even minute, wait until next even minute
+        return 120 - seconds_into_minute
+    # At odd minute, wait until next even minute
+    return (120 - seconds_into_minute) % 120
+
+
+def _stop_async_read(sdr, reader_thread: threading.Thread) -> None:
+    """Cancel an asynchronous read and wait for its thread to finish.
+
+    Cancelling from this thread, not from the callback, avoids races that can
+    cause segmentation faults in librtlsdr.
+    """
+    try:
+        sdr.cancel_read_async()
+    except Exception:
+        LOG.debug("sdr.cancel_read_async() raised an exception during shutdown")
+
+    # Wait for the reader thread to exit (give it up to 5s).
+    timeout = 5.0
+    waited = 0.0
+    interval = 0.05
+    while reader_thread.is_alive() and waited < timeout:
+        time.sleep(interval)
+        waited += interval
+
+    if reader_thread.is_alive():
+        LOG.warning(
+            "Async reader thread did not exit within %.1fs",
+            timeout,
+        )
+
+
+def _log_capture_progress(num_bytes: int, elapsed: float) -> None:
+    """Log how many samples have been captured so far."""
+    total_samples = num_bytes // 4
+    LOG.info(
+        "WSPR capture progress: %d complex samples in %.1fs (%.1f sps)",
+        total_samples,
+        elapsed,
+        total_samples / max(1.0, elapsed),
+    )
+
+
+def _log_capture_diagnostics(sdr, iq_data: bytes) -> None:
+    """Log the driver's sample rate and how much data one slot produced."""
+    try:
+        actual_sr = getattr(sdr, "get_sample_rate", None)
+        if callable(actual_sr):
+            reported_sr = actual_sr()
+        else:
+            # Some bindings expose property instead
+            reported_sr = getattr(sdr, "sample_rate", None)
+        if reported_sr:
+            LOG.info("RTL-SDR reported sample rate: %s", reported_sr)
+    except Exception:
+        LOG.debug("Could not read sample rate from SDR object")
+    total_samples = len(iq_data) // 4
+    LOG.info(
+        "Captured %d complex samples (%.2f seconds at 1.2e6 sps assumed)",
+        total_samples,
+        total_samples / float(_SAMPLE_RATE_HZ),
     )
 
 
@@ -82,6 +193,8 @@ class WsprCapture:
         self._running = False
         self._thread: Optional[threading.Thread] = None
         self._stop_event = threading.Event()
+        # The open RTL-SDR handle while the capture loop is running.
+        self._sdr: Any = None
         # True when _capture_loop() exited on its own due to an
         # unrecoverable error (missing library/device, wedged SDR) rather
         # than a caller-initiated stop(). Callers use this to decide whether
@@ -151,296 +264,217 @@ class WsprCapture:
         # Prepare RTL-SDR with compatibility patches
         prepare_rtlsdr()
 
-        try:
-            from rtlsdr import RtlSdrAio as RtlSdr
-        except ImportError:
-            try:
-                from rtlsdr import RtlSdr
-            except ImportError as exc:
-                LOG.error("RTL-SDR library not available: %s", exc)
-                self._running = False
-                self._unexpected_stop = True
-                return
+        driver = _load_sdr_driver()
+        if driver is None:
+            self._give_up()
+            return
 
-        sdr = None
+        self._sdr = None
         try:
-            # Check for devices
-            try:
-                device_count = RtlSdr.get_device_count()  # type: ignore[attr-defined]
-            except AttributeError:
-                # Some versions don't have get_device_count, assume available
-                device_count = 1
-            if device_count == 0:
+            if not _has_device(driver):
                 LOG.error("No RTL-SDR devices found")
-                self._running = False
-                self._unexpected_stop = True
+                self._give_up()
                 return
 
-            sdr = RtlSdr()  # type: ignore[operator]
+            self._sdr = driver()
             LOG.info("RTL-SDR initialized for WSPR capture")
             LOG.info(
                 "Note: '[R82XX] PLL not locked!' messages during tuning are normal and don't indicate errors"
             )
-
-            # Check system time accuracy - critical for WSPR synchronization
-            import datetime
-
-            now = datetime.datetime.now()
-            if now.year < 2024:
-                LOG.warning(
-                    "System time appears to be incorrect (year %d). WSPR synchronization requires accurate system time within seconds. Please configure NTP (e.g., 'sudo apt install ntp' and 'sudo systemctl enable ntp').",
-                    now.year,
-                )
-            else:
-                LOG.info(
-                    "System time appears reasonable. For optimal WSPR reception, ensure NTP synchronization: 'timedatectl status' should show 'NTP synchronized: yes'"
-                )
-
+            _log_clock_status()
             decoder = WsprDecoder()
-
-            # Wait for next even minute to synchronize with WSPR schedule
-            now = time.time()
-            seconds_since_epoch = int(now)
-            current_minute = (seconds_since_epoch // 60) % 60
-            seconds_into_minute = seconds_since_epoch % 60
-
-            if current_minute % 2 == 0:
-                # Already at even minute, wait until next even minute
-                wait_seconds = 120 - seconds_into_minute
-            else:
-                # At odd minute, wait until next even minute
-                wait_seconds = (120 - seconds_into_minute) % 120
-
-            if wait_seconds > 0:
-                LOG.info(
-                    "Waiting %d seconds to synchronize with WSPR schedule (next even minute)",
-                    wait_seconds,
-                )
-                # Countdown with updates every second
-                for remaining in range(wait_seconds, 0, -1):
-                    if self._stop_event.wait(1.0):  # Wait 1 second, check for stop
-                        return
-                    if (
-                        remaining <= 10 or remaining % 10 == 0
-                    ):  # Log every 10 seconds, or last 10
-                        LOG.info("WSPR sync: %d seconds remaining", remaining)
-                LOG.info("WSPR synchronization complete - starting capture")
-
-            consecutive_sdr_failures = 0
-            while not self._stop_event.is_set():
-                for band_hz in self.bands_hz:
-                    if self._stop_event.is_set():
-                        break
-
-                    LOG.info(
-                        "Tuning to band %s Hz for %s s",
-                        band_hz,
-                        self.capture_duration_s,
-                    )
-                    try:
-                        # Apply upconverter offset if enabled
-                        if self._upconverter_enabled and self._upconverter_offset_hz:
-                            actual_freq = band_hz + self._upconverter_offset_hz
-                            LOG.info(
-                                "RTL-SDR tuning to %.3f MHz (HF: %.3f MHz + %d MHz upconverter offset)",
-                                actual_freq / 1e6,
-                                band_hz / 1e6,
-                                self._upconverter_offset_hz // 1_000_000,
-                            )
-                        else:
-                            actual_freq = band_hz
-                            LOG.info(
-                                "RTL-SDR tuning to %.3f MHz (no upconverter)",
-                                actual_freq / 1e6,
-                            )
-                        sdr.set_center_freq(actual_freq)  # type: ignore[attr-defined]
-                        # Allow PLL to settle after frequency change
-                        time.sleep(0.1)  # 100ms delay for tuner stabilization
-                        sdr.set_sample_rate(1_200_000)  # Standard for WSPR
-                        sdr.set_gain(
-                            35
-                        )  # Set gain to 35dB (matches SDR++ settings of 20-35dB range)
-                        LOG.info("RTL-SDR configured: sample rate 1.2 MHz, gain 35dB")
-                        # Capture IQ samples
-                        iq_data = b""
-                        start_time = time.time()
-                        last_progress = start_time
-                        iterations = 0
-                        # Increase chunk size to improve throughput; some rtlsdr bindings
-                        # are more efficient with larger read sizes.
-                        chunk_size = 16384
-
-                        # Prefer async/callback-based capture if supported by the binding.
-                        use_async = hasattr(sdr, "read_samples_async")
-                        if use_async:
-                            LOG.info("Using async capture via read_samples_async")
-                            buf = bytearray()
-
-                            def _async_cb(samples, rtlsdr_obj=None):
-                                # samples is typically a numpy array of complex64
-                                try:
-                                    buf.extend(_encode_iq_samples(samples))
-                                    # Do not call cancel_read_async() from the callback; the
-                                    # main thread will stop the async read when the duration
-                                    # has elapsed. Calling cancel from the callback can race
-                                    # with librtlsdr internals and cause crashes.
-                                except Exception:
-                                    LOG.exception("Error in async capture callback")
-
-                            import threading as _threading
-
-                            reader_thread = _threading.Thread(
-                                target=lambda: sdr.read_samples_async(
-                                    _async_cb, chunk_size
-                                ),
-                                daemon=True,
-                            )
-                            reader_thread.start()
-
-                            # Wait until duration elapsed or stop requested
-                            while (
-                                time.time() - start_time < self.capture_duration_s
-                                and not self._stop_event.is_set()
-                            ):
-                                time.sleep(0.1)
-
-                            # Ensure async read stopped. Call cancel_read_async from the
-                            # main thread and wait (up to a few seconds) for the reader
-                            # thread to exit cleanly. This avoids races that can cause
-                            # segmentation faults in librtlsdr when cancel is invoked
-                            # from the callback thread.
-                            try:
-                                sdr.cancel_read_async()
-                            except Exception:
-                                LOG.debug(
-                                    "sdr.cancel_read_async() raised an exception during shutdown"
-                                )
-
-                            # Wait for the reader thread to exit (give it up to 5s).
-                            timeout = 5.0
-                            waited = 0.0
-                            interval = 0.05
-                            while reader_thread.is_alive() and waited < timeout:
-                                time.sleep(interval)
-                                waited += interval
-
-                            if reader_thread.is_alive():
-                                LOG.warning(
-                                    "Async reader thread did not exit within %.1fs",
-                                    timeout,
-                                )
-
-                            iq_data = bytes(buf)
-                        else:
-                            # Fallback synchronous capture (existing approach)
-                            while (
-                                time.time() - start_time < self.capture_duration_s
-                                and not self._stop_event.is_set()
-                            ):
-                                samples = sdr.read_samples(
-                                    chunk_size
-                                )  # Read in larger chunks
-                                # Convert complex samples to bytes (IQ as int16)
-                                iq_bytes = _encode_iq_samples(samples)
-                                iq_data += iq_bytes
-
-                                iterations += 1
-                                # Periodically log progress (every ~5 seconds)
-                                now = time.time()
-                                if now - last_progress >= 5.0:
-                                    try:
-                                        total_samples = len(iq_data) // 4
-                                        elapsed = now - start_time
-                                        LOG.info(
-                                            "WSPR capture progress: %d complex samples in %.1fs (%.1f sps)",
-                                            total_samples,
-                                            elapsed,
-                                            total_samples / max(1.0, elapsed),
-                                        )
-                                    except Exception:
-                                        LOG.debug("Failed to compute capture progress")
-                                    last_progress = now
-
-                        # Decode using wsprd
-                        if iq_data:
-                            # Log capture diagnostics: sample rate reported by driver and written data size
-                            try:
-                                actual_sr = getattr(sdr, "get_sample_rate", None)
-                                if callable(actual_sr):
-                                    reported_sr = actual_sr()
-                                else:
-                                    # Some bindings expose property instead
-                                    reported_sr = getattr(sdr, "sample_rate", None)
-                                if reported_sr:
-                                    LOG.info(
-                                        "RTL-SDR reported sample rate: %s", reported_sr
-                                    )
-                            except Exception:
-                                LOG.debug("Could not read sample rate from SDR object")
-                            try:
-                                total_samples = len(iq_data) // 4
-                                inferred_duration = total_samples / float(1_200_000)
-                                LOG.info(
-                                    "Captured %d complex samples (%.2f seconds at 1.2e6 sps assumed)",
-                                    total_samples,
-                                    inferred_duration,
-                                )
-                            except Exception:
-                                LOG.debug(
-                                    "Failed to compute captured sample count/duration"
-                                )
-                            for spot in decoder.run_wsprd_subprocess(
-                                iq_data, band_hz, keep_temp=self._keep_temp
-                            ):
-                                self._handle_spot(spot, band_hz)
-
-                        consecutive_sdr_failures = 0
-
-                    except Exception as exc:
-                        LOG.error("Error capturing band %s: %s", band_hz, exc)
-                        consecutive_sdr_failures += 1
-                        if (
-                            consecutive_sdr_failures
-                            > self._MAX_CONSECUTIVE_SDR_FAILURES
-                        ):
-                            LOG.error(
-                                "RTL-SDR failed %d times in a row; giving up "
-                                "instead of reinitializing again",
-                                consecutive_sdr_failures,
-                            )
-                            raise
-                        try:
-                            try:
-                                sdr.close()
-                            except Exception:
-                                LOG.debug(
-                                    "Error closing RTL-SDR device before reinit",
-                                    exc_info=True,
-                                )
-                            sdr = RtlSdr()  # type: ignore[operator]
-                            LOG.info(
-                                "Reinitialized RTL-SDR device after error on "
-                                "band %s",
-                                band_hz,
-                            )
-                        except Exception as reopen_exc:
-                            LOG.error(
-                                "Failed to reinitialize RTL-SDR device: %s",
-                                reopen_exc,
-                            )
-                            raise
-                        continue
-
+            if self._wait_for_slot():
+                self._cycle_bands(driver, decoder)
         except Exception as exc:
             LOG.error("WSPR capture loop failed: %s", exc)
             self._unexpected_stop = True
         finally:
-            if sdr:
+            if self._sdr:
                 try:
-                    sdr.close()
+                    self._sdr.close()
                 except Exception:
                     pass
             self._running = False
+
+    def _give_up(self) -> None:
+        """Stop because capture cannot work, so the process should fail."""
+        self._running = False
+        self._unexpected_stop = True
+
+    def _wait_for_slot(self) -> bool:
+        """Wait for the next even minute, when WSPR transmissions start.
+
+        Returns False if a stop was requested while waiting.
+        """
+        wait_seconds = _seconds_until_slot(time.time())
+        if wait_seconds <= 0:
+            return True
+        LOG.info(
+            "Waiting %d seconds to synchronize with WSPR schedule (next even minute)",
+            wait_seconds,
+        )
+        # Countdown with updates every second
+        for remaining in range(wait_seconds, 0, -1):
+            if self._stop_event.wait(1.0):  # Wait 1 second, check for stop
+                return False
+            # Log every 10 seconds, or last 10
+            if remaining <= 10 or remaining % 10 == 0:
+                LOG.info("WSPR sync: %d seconds remaining", remaining)
+        LOG.info("WSPR synchronization complete - starting capture")
+        return True
+
+    def _cycle_bands(self, driver, decoder) -> None:
+        """Capture each band in turn until stopped.
+
+        Re-raises the error once the SDR has failed too many times in a row.
+        """
+        consecutive_sdr_failures = 0
+        while not self._stop_event.is_set():
+            for band_hz in self.bands_hz:
+                if self._stop_event.is_set():
+                    break
+
+                LOG.info(
+                    "Tuning to band %s Hz for %s s",
+                    band_hz,
+                    self.capture_duration_s,
+                )
+                try:
+                    self._capture_band(band_hz, decoder)
+                    consecutive_sdr_failures = 0
+                except Exception as exc:
+                    LOG.error("Error capturing band %s: %s", band_hz, exc)
+                    consecutive_sdr_failures += 1
+                    if consecutive_sdr_failures > self._MAX_CONSECUTIVE_SDR_FAILURES:
+                        LOG.error(
+                            "RTL-SDR failed %d times in a row; giving up "
+                            "instead of reinitializing again",
+                            consecutive_sdr_failures,
+                        )
+                        raise
+                    self._reinitialize_sdr(driver, band_hz)
+
+    def _reinitialize_sdr(self, driver, band_hz: int) -> None:
+        """Replace the SDR handle after an error; raise if it cannot be opened."""
+        try:
+            try:
+                self._sdr.close()
+            except Exception:
+                LOG.debug(
+                    "Error closing RTL-SDR device before reinit",
+                    exc_info=True,
+                )
+            self._sdr = driver()
+            LOG.info(
+                "Reinitialized RTL-SDR device after error on band %s",
+                band_hz,
+            )
+        except Exception as reopen_exc:
+            LOG.error(
+                "Failed to reinitialize RTL-SDR device: %s",
+                reopen_exc,
+            )
+            raise
+
+    def _capture_band(self, band_hz: int, decoder) -> None:
+        """Tune to one band, capture a slot, decode it, and handle the spots."""
+        self._tune(band_hz)
+        # Prefer async/callback-based capture if supported by the binding.
+        if hasattr(self._sdr, "read_samples_async"):
+            iq_data = self._read_slot_async()
+        else:
+            iq_data = self._read_slot_sync()
+        if not iq_data:
+            return
+        _log_capture_diagnostics(self._sdr, iq_data)
+        for spot in decoder.run_wsprd_subprocess(
+            iq_data, band_hz, keep_temp=self._keep_temp
+        ):
+            self._handle_spot(spot, band_hz)
+
+    def _tune(self, band_hz: int) -> None:
+        """Set frequency, sample rate, and gain for a band."""
+        # Apply upconverter offset if enabled
+        if self._upconverter_enabled and self._upconverter_offset_hz:
+            actual_freq = band_hz + self._upconverter_offset_hz
+            LOG.info(
+                "RTL-SDR tuning to %.3f MHz (HF: %.3f MHz + %d MHz upconverter offset)",
+                actual_freq / 1e6,
+                band_hz / 1e6,
+                self._upconverter_offset_hz // 1_000_000,
+            )
+        else:
+            actual_freq = band_hz
+            LOG.info(
+                "RTL-SDR tuning to %.3f MHz (no upconverter)",
+                actual_freq / 1e6,
+            )
+        self._sdr.set_center_freq(actual_freq)
+        # Allow PLL to settle after frequency change
+        time.sleep(0.1)  # 100ms delay for tuner stabilization
+        self._sdr.set_sample_rate(_SAMPLE_RATE_HZ)
+        # Matches SDR++ settings of 20-35dB range
+        self._sdr.set_gain(35)
+        LOG.info("RTL-SDR configured: sample rate 1.2 MHz, gain 35dB")
+
+    def _slot_in_progress(self, start_time: float) -> bool:
+        """True while the slot has time left and no stop has been requested."""
+        return (
+            time.time() - start_time < self.capture_duration_s
+            and not self._stop_event.is_set()
+        )
+
+    def _read_slot_async(self) -> bytes:
+        """Capture one slot using the driver's callback-based reader.
+
+        Known problem: an error raised inside the reader thread is not seen
+        here. See "Known problems" in docs/wspr.md.
+        """
+        LOG.info("Using async capture via read_samples_async")
+        sdr = self._sdr
+        buf = bytearray()
+
+        def _async_cb(samples, rtlsdr_obj=None):
+            # samples is typically a numpy array of complex64
+            try:
+                buf.extend(_encode_iq_samples(samples))
+                # Do not call cancel_read_async() from the callback; the
+                # main thread will stop the async read when the duration
+                # has elapsed. Calling cancel from the callback can race
+                # with librtlsdr internals and cause crashes.
+            except Exception:
+                LOG.exception("Error in async capture callback")
+
+        start_time = time.time()
+        reader_thread = threading.Thread(
+            target=lambda: sdr.read_samples_async(_async_cb, _CHUNK_SAMPLES),
+            daemon=True,
+        )
+        reader_thread.start()
+
+        # Wait until duration elapsed or stop requested
+        while self._slot_in_progress(start_time):
+            time.sleep(0.1)
+
+        _stop_async_read(sdr, reader_thread)
+        return bytes(buf)
+
+    def _read_slot_sync(self) -> bytes:
+        """Capture one slot by reading blocks of samples in this thread."""
+        iq_data = b""
+        start_time = time.time()
+        last_progress = start_time
+        while self._slot_in_progress(start_time):
+            samples = self._sdr.read_samples(_CHUNK_SAMPLES)
+            # Convert complex samples to bytes (IQ as int16)
+            iq_data += _encode_iq_samples(samples)
+
+            # Periodically log progress (every ~5 seconds)
+            now = time.time()
+            if now - last_progress >= 5.0:
+                _log_capture_progress(len(iq_data), now - start_time)
+                last_progress = now
+        return iq_data
 
     def _handle_spot(self, spot: dict, band_hz: int) -> dict:
         """Handle a decoded spot: enrich, persist, publish, and enqueue if enabled."""

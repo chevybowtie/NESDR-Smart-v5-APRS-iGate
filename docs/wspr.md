@@ -19,7 +19,7 @@ live radio signal or a real upload to WSPRnet.
 | 2 | **Decoder input is the wrong format.** Raw 16-bit IQ at 1.2 Msps is written to a file named `.c2`. A `.c2` file has a header followed by 45,000 float IQ pairs at 375 sps, so samples must be downsampled and converted. | `wspr/capture.py`, `_encode_iq_samples`; `wspr/decoder.py`, `run_wsprd_subprocess` | From the file formats |
 | 3 | **`scan` captures nothing.** It runs `wsprd` with no arguments, which only prints usage. Every band reports zero decodes. | `commands/scan.py` | Code and `wsprd` usage |
 | 4 | **`upload`, `diagnostics`, and `calibrate` read the wrong files.** `listen` writes spots and the upload queue under `wspr/runs/<label>/`; the other commands read from `wspr/`. | `commands/listen.py` and the other commands | Reproduced |
-| 5 | **A failed SDR goes unnoticed.** With asynchronous capture (the normal path), a read error ends the reader thread silently. The loop waits out the slot, resets its failure count, and neither reopens the device nor exits non-zero. | `wspr/capture.py`, `_capture_loop` | Reproduced |
+| 5 | **A failed SDR goes unnoticed.** With asynchronous capture (the normal path), a read error ends the reader thread silently. The loop waits out the slot, resets its failure count, and neither reopens the device nor exits non-zero. | `wspr/capture.py`, `_read_slot_async` | Reproduced |
 
 ### Frequencies
 

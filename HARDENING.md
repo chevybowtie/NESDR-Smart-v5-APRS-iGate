@@ -20,13 +20,13 @@ exhausted.
 
 1. **RESOLVED — APRS audio capture can die without being restarted.**
    In [`src/neo_aprs/commands/listen.py`](src/neo_aprs/commands/listen.py),
-   `_pump_audio()` reads from the `RtlFmAudioCapture` stream in a background
+   `_ModemPipeline._pump_audio()` reads from the `RtlFmAudioCapture` stream in a background
    thread. When `capture.read()` hits EOF or an unexpected error, the thread
    used to stop with the error only queued for later reporting, while the
    main loop kept polling KISS frames with no restart of `rtl_fm` and no
-   non-zero exit. The main loop now calls `_pipeline_unhealthy()` each
+   non-zero exit. The main loop now calls `_ModemPipeline.unhealthy()` each
    iteration and, on a dead audio thread or Direwolf process, restarts the
-   whole rtl_fm/Direwolf/KISS pipeline via `_recover_pipeline()`, bounded by
+   whole rtl_fm/Direwolf/KISS pipeline via `_ModemPipeline.recover()`, bounded by
    `_MAX_CONSECUTIVE_PIPELINE_FAILURES` before exiting non-zero so systemd
    can remediate.
 
@@ -34,10 +34,10 @@ exhausted.
    The APRS listener used to only check `direwolf_proc.stdin is None` before
    writing audio, never actively polling `direwolf_proc.poll()` to detect a
    dead child, so a dead Direwolf was only noticed indirectly via a
-   `BrokenPipeError` with no respawn path. `_pipeline_unhealthy()` now polls
-   `direwolf_proc.poll()` directly, and `_restart_audio_pipeline()` respawns
+   `BrokenPipeError` with no respawn path. `_ModemPipeline.unhealthy()` now polls
+   `direwolf_proc.poll()` directly, and `_ModemPipeline._restart()` respawns
    Direwolf (and rtl_fm) and reconnects the KISS client, falling back to a
-   non-zero exit once `_recover_pipeline()`'s failure budget is exhausted.
+   non-zero exit once `_ModemPipeline.recover()`'s failure budget is exhausted.
 
 3. **PARTIALLY RESOLVED — WSPR capture could exit cleanly after a hardware/init
    failure, so `Restart=on-failure` never fired.**
