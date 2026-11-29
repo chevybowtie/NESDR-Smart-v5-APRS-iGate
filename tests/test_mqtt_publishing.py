@@ -3,8 +3,14 @@
 from __future__ import annotations
 
 import json
+import logging
+import socket
+import threading
+import time
+import warnings
 from argparse import Namespace
 from pathlib import Path
+from typing import Callable
 
 import pytest
 
@@ -84,6 +90,77 @@ def test_queued_message_without_topic_is_discarded(tmp_path: Path, caplog) -> No
     assert publisher._client.published == [("station/ok", "{}")]
     assert publisher._queue.list() == []
     assert "Discarding queued message with no topic" in caplog.text
+
+
+def test_publisher_uses_the_current_paho_api(tmp_path: Path) -> None:
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        publisher = mqtt_publisher.MqttPublisher(buffer_dir=tmp_path)
+
+    version = publisher._client.callback_api_version
+    assert version == mqtt_publisher.mqtt.CallbackAPIVersion.VERSION2
+
+
+class LoopbackBroker:
+    """Accept MQTT connections and answer each with a fixed return code."""
+
+    def __init__(self, return_code: int) -> None:
+        self._return_code = return_code
+        self._listener = socket.create_server(("127.0.0.1", 0))
+        self.port = self._listener.getsockname()[1]
+        self.peers: list[socket.socket] = []
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self) -> None:
+        try:
+            while True:
+                peer, _ = self._listener.accept()
+                self.peers.append(peer)
+                peer.recv(1024)  # CONNECT
+                peer.sendall(bytes([0x20, 0x02, 0x00, self._return_code]))
+        except OSError:
+            pass
+
+    def close(self) -> None:
+        for peer in self.peers:
+            peer.close()
+        self._listener.close()
+
+
+def _wait_until(condition: Callable[[], bool]) -> bool:
+    deadline = time.monotonic() + 5.0
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    return condition()
+
+
+@pytest.mark.parametrize(
+    ("return_code", "connected", "message"),
+    [
+        (0, True, "MQTT connected to"),
+        (5, False, "MQTT connection refused: Not authorized"),
+    ],
+)
+def test_callbacks_work_with_the_real_paho_client(
+    tmp_path: Path, caplog, return_code: int, connected: bool, message: str
+) -> None:
+    caplog.set_level(logging.INFO, logger=mqtt_publisher.__name__)
+    broker = LoopbackBroker(return_code)
+    publisher = mqtt_publisher.MqttPublisher(port=broker.port, buffer_dir=tmp_path)
+    try:
+        publisher._client.connect("127.0.0.1", broker.port)
+        publisher._client.loop_start()
+
+        assert _wait_until(lambda: message in caplog.text)
+        assert publisher._connected is connected
+
+        # The broker dropping the link must reach the disconnect callback.
+        broker.close()
+        assert _wait_until(lambda: "MQTT disconnected:" in caplog.text)
+        assert publisher._connected is False
+    finally:
+        publisher.close()
+        broker.close()
 
 
 class RecordingPublisher:

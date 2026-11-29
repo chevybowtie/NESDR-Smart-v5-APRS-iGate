@@ -39,7 +39,7 @@ class MqttPublisher:
             raise ImportError("paho-mqtt is required for MqttPublisher")
         self._host = host
         self._port = port
-        self._client = mqtt.Client()
+        self._client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
         self._time = _time
         self._connected = False
         self.topic: Optional[str] = None  # Default topic for publishing
@@ -104,20 +104,32 @@ class MqttPublisher:
             LOG.exception("Failed to disconnect MQTT client")
 
     def _on_connect(
-        self, client: Any, userdata: Any, flags: Any, rc: int
-    ) -> None:  # pragma: no cover - callback
-        if rc == 0:
+        self,
+        client: Any,
+        userdata: Any,
+        flags: Any,
+        reason_code: Any,
+        properties: Any = None,
+    ) -> None:
+        """Handle the broker's reply to a connection attempt."""
+        if reason_code == 0:
             LOG.info("MQTT connected to %s:%s", self._host, self._port)
             self._connected = True
             # drain buffer on successful connection
             self._drain_buffer()
         else:
-            LOG.warning("MQTT connect returned rc=%s", rc)
+            LOG.warning("MQTT connection refused: %s", reason_code)
 
     def _on_disconnect(
-        self, client: Any, userdata: Any, rc: int
-    ) -> None:  # pragma: no cover - callback
-        LOG.info("MQTT disconnected (rc=%s)", rc)
+        self,
+        client: Any,
+        userdata: Any,
+        flags: Any,
+        reason_code: Any,
+        properties: Any = None,
+    ) -> None:
+        """Record that the broker connection has ended."""
+        LOG.info("MQTT disconnected: %s", reason_code)
         self._connected = False
 
     def _attempt_connect(self) -> None:

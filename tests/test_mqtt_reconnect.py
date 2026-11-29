@@ -8,6 +8,14 @@ import pytest
 import neo_telemetry.mqtt_publisher as mp
 
 
+def _fake_paho(factory):
+    """Stand in for the paho module, whose Client takes the callback API version."""
+    return types.SimpleNamespace(
+        Client=lambda _api_version: factory(),
+        CallbackAPIVersion=types.SimpleNamespace(VERSION2=2),
+    )
+
+
 class MockClient:
     """Minimal paho-mqtt client stand-in with configurable failures."""
 
@@ -44,9 +52,7 @@ class MockClient:
 
 
 def _patch_client(monkeypatch, behavior):
-    monkeypatch.setattr(
-        mp, "mqtt", types.SimpleNamespace(Client=lambda: MockClient(behavior=behavior))
-    )
+    monkeypatch.setattr(mp, "mqtt", _fake_paho(lambda: MockClient(behavior=behavior)))
 
 
 def test_connect_eventually_succeeds(monkeypatch, tmp_path):

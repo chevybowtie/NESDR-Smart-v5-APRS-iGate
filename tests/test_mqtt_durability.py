@@ -6,6 +6,14 @@ import types
 import neo_telemetry.mqtt_publisher as mp
 
 
+def _fake_paho(factory):
+    """Stand in for the paho module, whose Client takes the callback API version."""
+    return types.SimpleNamespace(
+        Client=lambda _api_version: factory(),
+        CallbackAPIVersion=types.SimpleNamespace(VERSION2=2),
+    )
+
+
 class MockClient:
     def __init__(self, behavior=None):
         self.on_connect = None
@@ -48,7 +56,7 @@ def test_queue_persists_across_restart(monkeypatch, tmp_path):
     monkeypatch.setattr(mp._time, "sleep", lambda x: None)
 
     # Use a publisher to enqueue messages (no connect)
-    monkeypatch.setattr(mp, "mqtt", types.SimpleNamespace(Client=lambda: MockClient()))
+    monkeypatch.setattr(mp, "mqtt", _fake_paho(lambda: MockClient()))
     pub = mp.MqttPublisher(host="fake", port=1883, buffer_dir=tmp_path)
     pub.publish("neo_rx/wspr/spot", {"n": 1})
     pub.publish("neo_rx/wspr/spot", {"n": 2})
@@ -59,7 +67,7 @@ def test_queue_persists_across_restart(monkeypatch, tmp_path):
 
     # Simulate restart: new publisher should drain queue on connect
     mock = MockClient()
-    monkeypatch.setattr(mp, "mqtt", types.SimpleNamespace(Client=lambda: mock))
+    monkeypatch.setattr(mp, "mqtt", _fake_paho(lambda: mock))
     new_pub = mp.MqttPublisher(host="fake", port=1883, buffer_dir=tmp_path)
     new_pub.connect()
 
@@ -73,7 +81,7 @@ def test_partial_delivery_on_restart_leaves_failed(monkeypatch, tmp_path):
     monkeypatch.setattr(mp._time, "sleep", lambda x: None)
 
     # Enqueue three messages
-    monkeypatch.setattr(mp, "mqtt", types.SimpleNamespace(Client=lambda: MockClient()))
+    monkeypatch.setattr(mp, "mqtt", _fake_paho(lambda: MockClient()))
     pub = mp.MqttPublisher(host="fake", port=1883, buffer_dir=tmp_path)
     for i in range(3):
         pub.publish(f"neo_rx/test/{i}", {"msg": i})
@@ -81,7 +89,7 @@ def test_partial_delivery_on_restart_leaves_failed(monkeypatch, tmp_path):
     # Simulate restart with a client that will fail on the first publish only
     behavior = {"publish_fail_times": 1}
     mock = MockClient(behavior=behavior)
-    monkeypatch.setattr(mp, "mqtt", types.SimpleNamespace(Client=lambda: mock))
+    monkeypatch.setattr(mp, "mqtt", _fake_paho(lambda: mock))
 
     new_pub = mp.MqttPublisher(host="fake", port=1883, buffer_dir=tmp_path)
     new_pub.connect()
