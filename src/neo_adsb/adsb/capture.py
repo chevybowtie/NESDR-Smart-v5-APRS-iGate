@@ -81,6 +81,24 @@ def _parse_altitude(record: dict) -> tuple[int | None, bool]:
     return None, on_ground
 
 
+def _update_state(state: AircraftState, ac_data: dict, now: datetime) -> None:
+    """Copy one aircraft's fields from the decoder's JSON into ``state``."""
+    state.flight = ac_data.get("flight", "").strip() or state.flight
+    state.altitude_ft, state.on_ground = _parse_altitude(ac_data)
+    state.ground_speed_kt = ac_data.get("gs")
+    state.track_deg = ac_data.get("track")
+    state.latitude = ac_data.get("lat")
+    state.longitude = ac_data.get("lon")
+    state.vertical_rate_fpm = ac_data.get("baro_rate") or ac_data.get("geom_rate")
+    state.squawk = ac_data.get("squawk")
+    state.rssi_db = ac_data.get("rssi")
+    state.seen_s = ac_data.get("seen", 0.0)
+    state.seen_pos_s = ac_data.get("seen_pos")
+    state.messages = ac_data.get("messages", 0)
+    state.category = ac_data.get("category")
+    state.last_seen = now
+
+
 class Dump1090Client:
     """Client to read aircraft data from dump1090/readsb JSON output.
 
@@ -134,23 +152,7 @@ class Dump1090Client:
                     self._aircraft[hex_id] = state
                     self._stats.unique_aircraft += 1
 
-                # Update state from JSON data
-                state.flight = ac_data.get("flight", "").strip() or state.flight
-                state.altitude_ft, state.on_ground = _parse_altitude(ac_data)
-                state.ground_speed_kt = ac_data.get("gs")
-                state.track_deg = ac_data.get("track")
-                state.latitude = ac_data.get("lat")
-                state.longitude = ac_data.get("lon")
-                state.vertical_rate_fpm = ac_data.get("baro_rate") or ac_data.get(
-                    "geom_rate"
-                )
-                state.squawk = ac_data.get("squawk")
-                state.rssi_db = ac_data.get("rssi")
-                state.seen_s = ac_data.get("seen", 0.0)
-                state.seen_pos_s = ac_data.get("seen_pos")
-                state.messages = ac_data.get("messages", 0)
-                state.category = ac_data.get("category")
-                state.last_seen = now
+                _update_state(state, ac_data, now)
 
                 # Update stats
                 self._stats.total_messages += state.messages
@@ -278,6 +280,47 @@ class AdsbCapture:
         """Return the underlying dump1090 client."""
         return self._client
 
+    def _log_json_file_state(self) -> None:
+        """Log the size and age of aircraft.json (debug only)."""
+        try:
+            stat = self._client.json_path.stat()
+        except FileNotFoundError:
+            LOG.debug("aircraft.json not found at %s", self._client.json_path)
+            return
+        mtime = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat()
+        LOG.debug("aircraft.json: size=%d bytes, mtime=%s", stat.st_size, mtime)
+
+    def _handle_aircraft(self, aircraft: list[AircraftState]) -> None:
+        """Log, publish and pass on the aircraft of one poll; warn if there are none."""
+        if not aircraft:
+            self._consecutive_empty += 1
+            if self._consecutive_empty in (5, 15, 30):
+                LOG.warning(
+                    "No aircraft detected for %d consecutive polls (%.0fs). "
+                    "Check: (1) decoder running: systemctl status readsb dump1090-fa, "
+                    "(2) SDR connected: rtl_test -t, "
+                    "(3) antenna connected and positioned for line-of-sight",
+                    self._consecutive_empty,
+                    self._consecutive_empty * self._poll_interval_s,
+                )
+            return
+
+        if self._consecutive_empty > 0:
+            LOG.info(
+                "Aircraft stream resumed after %d empty polls",
+                self._consecutive_empty,
+            )
+        self._consecutive_empty = 0
+
+        self._log_aircraft(aircraft)
+        if self._publisher:
+            self._publish_aircraft(aircraft)
+        for callback in self._callbacks:
+            try:
+                callback(aircraft)
+            except Exception as exc:
+                LOG.warning("Callback error: %s", exc)
+
     def _capture_loop(self) -> None:
         """Main capture loop running in background thread."""
         LOG.info("ADS-B capture loop started")
@@ -286,58 +329,12 @@ class AdsbCapture:
 
         while not self._stop_event.is_set():
             try:
-                # Debug logging for JSON file state
                 if LOG.isEnabledFor(logging.DEBUG):
-                    try:
-                        stat = self._client.json_path.stat()
-                        mtime = datetime.fromtimestamp(
-                            stat.st_mtime, tz=timezone.utc
-                        ).isoformat()
-                        LOG.debug(
-                            "aircraft.json: size=%d bytes, mtime=%s",
-                            stat.st_size,
-                            mtime,
-                        )
-                    except FileNotFoundError:
-                        LOG.debug(
-                            "aircraft.json not found at %s", self._client.json_path
-                        )
+                    self._log_json_file_state()
 
                 aircraft = self._client.poll()
                 LOG.debug("Decoded %d aircraft records", len(aircraft))
-
-                if aircraft:
-                    if self._consecutive_empty > 0:
-                        LOG.info(
-                            "Aircraft stream resumed after %d empty polls",
-                            self._consecutive_empty,
-                        )
-                    self._consecutive_empty = 0
-
-                    # Log aircraft to file
-                    self._log_aircraft(aircraft)
-
-                    # Publish via MQTT if configured
-                    if self._publisher:
-                        self._publish_aircraft(aircraft)
-
-                    # Notify callbacks
-                    for callback in self._callbacks:
-                        try:
-                            callback(aircraft)
-                        except Exception as exc:
-                            LOG.warning("Callback error: %s", exc)
-                else:
-                    self._consecutive_empty += 1
-                    if self._consecutive_empty in (5, 15, 30):
-                        LOG.warning(
-                            "No aircraft detected for %d consecutive polls (%.0fs). "
-                            "Check: (1) decoder running: systemctl status readsb dump1090-fa, "
-                            "(2) SDR connected: rtl_test -t, "
-                            "(3) antenna connected and positioned for line-of-sight",
-                            self._consecutive_empty,
-                            self._consecutive_empty * self._poll_interval_s,
-                        )
+                self._handle_aircraft(aircraft)
 
                 # Periodically clear stale aircraft
                 if time.monotonic() - last_stale_check > stale_check_interval:

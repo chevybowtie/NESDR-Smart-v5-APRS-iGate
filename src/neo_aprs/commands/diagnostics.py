@@ -239,7 +239,6 @@ def _check_sdr(device: str | None = None) -> Section:
     # Some versions (or alternative builds) may not expose these helpers
     # and instead require instantiation to probe device presence. Try the
     # class helpers first, and fall back to attempting to open device 0.
-    details: dict[str, Any] = {}
 
     # A particular device is found by its serial number or index, without
     # opening it. pyrtlsdr lists serial numbers but may not offer a count.
@@ -248,58 +247,64 @@ def _check_sdr(device: str | None = None) -> Section:
         try:
             serials = list_serials(rtl_sdr_cls)
         except Exception as exc:  # pragma: no cover - hardware specific failures
-            return Section(
-                "SDR",
-                "error",
-                f"Failed to query RTL-SDR devices: {exc}",
-                {"error": str(exc)},
-            )
+            return _query_failed(exc)
         details = {"device_count": len(serials), "serials": serials}
         return _selected_device_section(device, len(serials), details)
 
     # Primary path: class-level helpers
-    if hasattr(rtl_sdr_cls, "get_device_count") and callable(
-        getattr(rtl_sdr_cls, "get_device_count")
-    ):
-        try:
-            device_count = rtl_sdr_cls.get_device_count()
-            details["device_count"] = device_count
-            try:
-                serials = rtl_sdr_cls.get_device_serial_addresses()
-            except Exception:  # pragma: no cover - best effort only
-                serials = []
-            if serials:
-                details["serials"] = [
-                    s.decode() if isinstance(s, bytes) else str(s) for s in serials
-                ]
-        except Exception as exc:  # pragma: no cover - hardware specific failures
-            return Section(
-                "SDR",
-                "error",
-                f"Failed to query RTL-SDR devices: {exc}",
-                {"error": str(exc)},
-            )
-
-        if device_count == 0:
-            return Section("SDR", "warning", "No RTL-SDR devices detected", details)
-
-        return Section(
-            "SDR", "ok", f"Detected {device_count} RTL-SDR device(s)", details
-        )
+    if callable(getattr(rtl_sdr_cls, "get_device_count", None)):
+        return _count_devices(rtl_sdr_cls)
 
     # Fallback: try instantiating a device handle (best-effort).
-    # If instantiation succeeds, assume at least one device is present.
+    return _probe_by_opening(rtl_sdr_cls, device)
+
+
+def _query_failed(exc: Exception) -> Section:
+    return Section(
+        "SDR",
+        "error",
+        f"Failed to query RTL-SDR devices: {exc}",
+        {"error": str(exc)},
+    )
+
+
+def _count_devices(rtl_sdr_cls: Any) -> Section:
+    """Count the devices with the class-level helpers of pyrtlsdr."""
+    details: dict[str, Any] = {}
     try:
-        # Some RtlSdr implementations accept device_index as a kwarg,
-        # others accept it positionally. Try both styles.
-        if device is not None and not device.isdecimal():
-            sdr_inst = rtl_sdr_cls(serial_number=device)  # type: ignore[call-arg]
-        else:
-            index = int(device or 0)
-            try:
-                sdr_inst = rtl_sdr_cls(device_index=index)  # type: ignore[call-arg]
-            except TypeError:
-                sdr_inst = rtl_sdr_cls(index)  # type: ignore[call-arg]
+        device_count = rtl_sdr_cls.get_device_count()
+        details["device_count"] = device_count
+        try:
+            serials = rtl_sdr_cls.get_device_serial_addresses()
+        except Exception:  # pragma: no cover - best effort only
+            serials = []
+        if serials:
+            details["serials"] = [
+                s.decode() if isinstance(s, bytes) else str(s) for s in serials
+            ]
+    except Exception as exc:  # pragma: no cover - hardware specific failures
+        return _query_failed(exc)
+
+    if device_count == 0:
+        return Section("SDR", "warning", "No RTL-SDR devices detected", details)
+    return Section("SDR", "ok", f"Detected {device_count} RTL-SDR device(s)", details)
+
+
+def _open_device(rtl_sdr_cls: Any, device: str | None) -> Any:
+    """Open a device handle; RtlSdr versions differ in how they take the index."""
+    if device is not None and not device.isdecimal():
+        return rtl_sdr_cls(serial_number=device)
+    index = int(device or 0)
+    try:
+        return rtl_sdr_cls(device_index=index)
+    except TypeError:
+        return rtl_sdr_cls(index)
+
+
+def _probe_by_opening(rtl_sdr_cls: Any, device: str | None) -> Section:
+    """Detect a device by opening it, when pyrtlsdr cannot count devices."""
+    try:
+        sdr_inst = _open_device(rtl_sdr_cls, device)
     except Exception as exc:  # pragma: no cover - best effort to probe
         # If we can't instantiate, treat it as a warning rather than a
         # hard error — the environment may still be fine for rtl_fm usage.
@@ -310,28 +315,23 @@ def _check_sdr(device: str | None = None) -> Section:
             {"error": str(exc)},
         )
 
-    # We managed to open a device handle — collect some basic metadata and
-    # then close it. Prefer attributes on the instance for serial information.
+    # A handle opened: read its serial number, then close it.
     try:
         serial = getattr(sdr_inst, "serial_number", None)
     except Exception:
         serial = None
-
     try:
-        # Close handle if it has a close method
         close_fn = getattr(sdr_inst, "close", None)
         if callable(close_fn):
             close_fn()
     except Exception:
-        # ignore close failures for diagnostics
-        pass
+        pass  # ignore close failures for diagnostics
 
-    details["device_count"] = 1
+    details: dict[str, Any] = {"device_count": 1}
     if serial is not None:
         details["serials"] = [
             serial.decode() if isinstance(serial, bytes) else str(serial)
         ]
-
     return Section("SDR", "ok", "Detected at least 1 RTL-SDR device", details)
 
 

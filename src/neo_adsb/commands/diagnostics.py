@@ -9,11 +9,61 @@ import json
 import logging
 from argparse import Namespace
 
-from neo_adsb.adsb.diagnostics import DiagnosticResult, run_diagnostics
+from neo_adsb.adsb.diagnostics import (
+    DiagnosticResult,
+    DiagnosticsReport,
+    run_diagnostics,
+)
 from neo_core.radio.device import DeviceChoice, choose_device
 from neo_core.term import supports_color
 
 LOG = logging.getLogger(__name__)
+
+
+def _print_check(check: DiagnosticResult, *, color: bool, verbose: bool) -> None:
+    """Print one check: its status and message, hint and, if verbose, details."""
+    print(f"\n{check.name}: {_colorize_status(check.status, enabled=color)}")
+    print(f"  {check.message}")
+
+    # Always show installation hints for errors/warnings
+    if check.details:
+        hint = check.details.get("install_hint") or check.details.get("hint")
+        if hint and check.status != "OK":
+            print(f"  → {hint}")
+
+    # Show all details in verbose mode
+    if verbose and check.details:
+        for key, value in check.details.items():
+            # Skip hints in verbose since we already showed them
+            if key in ("install_hint", "hint"):
+                continue
+            if isinstance(value, dict):
+                print(f"    {key}:")
+                for k, v in value.items():
+                    print(f"      {k}: {v}")
+            else:
+                print(f"    {key}: {value}")
+
+
+def _print_report(report: DiagnosticsReport, *, color: bool, verbose: bool) -> None:
+    """Print the report as text."""
+    print("\nADS-B Diagnostics Report")
+    print("=" * 60)
+    print(f"Timestamp: {report.timestamp.strftime('%Y-%m-%d %H:%M:%S UTC')}")
+    status = report.to_dict()["status"]
+    print(f"Status: {_colorize_status(status, enabled=color)}")
+    print("-" * 60)
+
+    for check in report.checks:
+        _print_check(check, color=color, verbose=verbose)
+
+    print("\n" + "=" * 60)
+    if report.ok:
+        print("All checks passed!")
+    elif report.has_errors:
+        print("Some checks failed. See details above.")
+    else:
+        print("Some warnings detected. See details above.")
 
 
 def run_diagnostics_cmd(args: Namespace) -> int:
@@ -59,46 +109,7 @@ def run_diagnostics_cmd(args: Namespace) -> int:
         print(json.dumps(report.to_dict(), indent=2))
         return 0 if report.ok else 1
 
-    # Text output
-    print("\nADS-B Diagnostics Report")
-    print("=" * 60)
-    print(f"Timestamp: {report.timestamp.strftime('%Y-%m-%d %H:%M:%S UTC')}")
-    status = report.to_dict()["status"]
-    print(f"Status: {_colorize_status(status, enabled=color)}")
-    print("-" * 60)
-
-    for check in report.checks:
-        status_str = _colorize_status(check.status, enabled=color)
-        print(f"\n{check.name}: {status_str}")
-        print(f"  {check.message}")
-
-        # Always show installation hints for errors/warnings
-        if check.details:
-            hint = check.details.get("install_hint") or check.details.get("hint")
-            if hint and check.status != "OK":
-                print(f"  → {hint}")
-
-        # Show all details in verbose mode
-        if verbose and check.details:
-            for key, value in check.details.items():
-                # Skip hints in verbose since we already showed them
-                if key in ("install_hint", "hint"):
-                    continue
-                if isinstance(value, dict):
-                    print(f"    {key}:")
-                    for k, v in value.items():
-                        print(f"      {k}: {v}")
-                else:
-                    print(f"    {key}: {value}")
-
-    print("\n" + "=" * 60)
-    if report.ok:
-        print("All checks passed!")
-    elif report.has_errors:
-        print("Some checks failed. See details above.")
-    else:
-        print("Some warnings detected. See details above.")
-
+    _print_report(report, color=color, verbose=verbose)
     return 0 if report.ok else 1
 
 

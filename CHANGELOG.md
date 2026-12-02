@@ -36,6 +36,7 @@ All notable changes to this project will be documented in this file.
 - The installer asks one question about radio tools (`rtl-sdr`, `direwolf`) instead of asking about extras, and only offers system packages that are missing. All questions default to no.
 - `uninstall.sh` accepts `--target-dir`, `--purge`, and `--dry-run`, and asks before deleting logs and recorded data.
 - Internal: the largest functions (APRS, ADS-B and WSPR capture loops, ADS-B setup, and the command line) were split into smaller ones, with no intended change in behaviour.
+- Internal: more long functions were split into smaller ones (the WSPR listen, scan, calibrate and diagnostics commands and the `wsprd` runner, the WSPR uploader, the APRS SDR check, setup and activity summary, the ADS-B diagnostics, capture and device listing, and the keyboard listener), with no intended change.
 - WSPR mode is marked experimental: it does not currently work end to end. The problems are listed in `docs/wspr.md`, and WSPR commands print a warning.
 - `neo-rx` is now the only APRS-IS client; Direwolf is used purely as a modem, during listening and during the setup hardware probe.
 - Forwarded packets use the `qAO` q construct for receive-only iGates instead of `qAR`.

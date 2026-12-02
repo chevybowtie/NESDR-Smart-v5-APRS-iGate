@@ -33,7 +33,7 @@ from neo_aprs.aprs.beacon import BeaconSchedule, build_position_beacon
 from neo_aprs.aprs.direwolf_config import write_modem_only_config
 from neo_aprs.aprs.igate import evaluate_for_gating
 from neo_core.radio.capture import AudioCaptureError, RtlFmAudioCapture, RtlFmConfig  # type: ignore[import]
-from neo_core.radio.device import choose_device
+from neo_core.radio.device import DeviceChoice, choose_device
 
 try:
     from neo_core import __version__ as _SOFTWARE_VERSION
@@ -216,6 +216,21 @@ class _ListenSettings:
     kiss_port_override: int | None = None
 
 
+def _choose_sdr(device_id: str | None, config_path: Path) -> DeviceChoice | None:
+    """Pick the RTL-SDR to use, logging it; None if the saved one is unreadable."""
+    try:
+        choice = choose_device("aprs", device_id, config_path)
+    except ValueError as exc:
+        logger.error("Cannot read the saved RTL-SDR: %s", exc)
+        return None
+    if choice.device is not None:
+        source = " (saved in the configuration)" if choice.saved else ""
+        logger.info("Using RTL-SDR %s%s", choice.device, source)
+    if choice.sharing_warning:
+        logger.warning("%s", choice.sharing_warning)
+    return choice
+
+
 def _load_listen_settings(args: Namespace) -> _ListenSettings | None:
     """Load and validate the settings, logging why if they cannot be used."""
     config_path = config_module.resolve_config_path(getattr(args, "config", None))
@@ -254,26 +269,19 @@ def _load_listen_settings(args: Namespace) -> _ListenSettings | None:
 
     logger.info("Listening center frequency: %.6f MHz", frequency_hz / 1_000_000)
 
-    kiss_overrides: dict[str, Any] = {}
     kiss_host = getattr(args, "kiss_host", None)
     kiss_port = getattr(args, "kiss_port", None)
-    if kiss_host is not None:
-        kiss_overrides["kiss_host"] = kiss_host
-    if kiss_port is not None:
-        kiss_overrides["kiss_port"] = kiss_port
+    kiss_overrides: dict[str, Any] = {
+        name: value
+        for name, value in (("kiss_host", kiss_host), ("kiss_port", kiss_port))
+        if value is not None
+    }
     if kiss_overrides:
         station_config = replace(station_config, **kiss_overrides)
 
-    try:
-        choice = choose_device("aprs", getattr(args, "device_id", None), config_path)
-    except ValueError as exc:
-        logger.error("Cannot read the saved RTL-SDR: %s", exc)
+    choice = _choose_sdr(getattr(args, "device_id", None), config_path)
+    if choice is None:
         return None
-    if choice.device is not None:
-        source = " (saved in the configuration)" if choice.saved else ""
-        logger.info("Using RTL-SDR %s%s", choice.device, source)
-    if choice.sharing_warning:
-        logger.warning("%s", choice.sharing_warning)
 
     return _ListenSettings(
         station_config,
@@ -1011,6 +1019,57 @@ class _StationActivity:
     last: datetime = datetime.min.replace(tzinfo=timezone.utc)
 
 
+def _read_activity(
+    log_path: Path, cutoff: datetime
+) -> tuple[dict[str, _StationActivity], int]:
+    """Count the frames heard from each station since ``cutoff``.
+
+    Returns the activity by station and the total number of frames.
+    """
+    stations: dict[str, _StationActivity] = {}
+    total_frames = 0
+    with log_path.open("r", encoding="utf-8") as handle:
+        for raw_line in handle:
+            line = raw_line.strip()
+            if not line:
+                continue
+            try:
+                timestamp_text, message = line.split(" ", 1)
+                observed = datetime.strptime(
+                    timestamp_text, "%Y-%m-%dT%H:%M:%SZ"
+                ).replace(tzinfo=timezone.utc)
+            except ValueError:
+                continue
+            if observed < cutoff:
+                continue
+            if not message.startswith("[") or " port=" not in message:
+                continue
+            station = _extract_station_from_message(message)
+            if station is None:
+                continue
+            total_frames += 1
+            entry = stations.get(station)
+            if entry is None:
+                stations[station] = _StationActivity(count=1, last=observed)
+            else:
+                entry.count += 1
+                if observed > entry.last:
+                    entry.last = observed
+    return stations, total_frames
+
+
+def _uptime_line() -> str:
+    """Describe how long the system and this program have been running."""
+    try:
+        sys_uptime_seconds = _read_system_uptime_seconds()
+        sys_uptime = _format_duration(timedelta(seconds=int(sys_uptime_seconds)))
+    except Exception:
+        sys_uptime = "unknown"
+    prog_uptime_seconds = max(0, time.monotonic() - _PROCESS_START_MONO)
+    prog_uptime = _format_duration(timedelta(seconds=int(prog_uptime_seconds)))
+    return f"System uptime: {sys_uptime} | Program uptime: {prog_uptime}"
+
+
 def _summarize_recent_activity(
     log_path: Path,
     *,
@@ -1018,45 +1077,12 @@ def _summarize_recent_activity(
     now: datetime | None = None,
 ) -> str:
     reference_time = now or datetime.now(timezone.utc)
-    cutoff = reference_time - window
 
     if not log_path.exists():
         return "No listener log file available yet; try again after packets arrive."
 
-    stations: dict[str, _StationActivity] = {}
-    total_frames = 0
-
     try:
-        with log_path.open("r", encoding="utf-8") as handle:
-            for raw_line in handle:
-                line = raw_line.strip()
-                if not line:
-                    continue
-                try:
-                    timestamp_text, message = line.split(" ", 1)
-                except ValueError:
-                    continue
-                try:
-                    observed = datetime.strptime(
-                        timestamp_text, "%Y-%m-%dT%H:%M:%SZ"
-                    ).replace(tzinfo=timezone.utc)
-                except ValueError:
-                    continue
-                if observed < cutoff:
-                    continue
-                if not message.startswith("[") or " port=" not in message:
-                    continue
-                station = _extract_station_from_message(message)
-                if station is None:
-                    continue
-                total_frames += 1
-                entry = stations.get(station)
-                if entry is None:
-                    stations[station] = _StationActivity(count=1, last=observed)
-                else:
-                    entry.count += 1
-                    if observed > entry.last:
-                        entry.last = observed
+        stations, total_frames = _read_activity(log_path, reference_time - window)
     except OSError as exc:
         return f"Unable to read listener log: {exc}"
 
@@ -1066,28 +1092,13 @@ def _summarize_recent_activity(
         f"Station activity summary for {reference_time.strftime('%Y-%m-%dT%H:%M:%SZ')}",
         f"Window: last {window}",
         f"Log file: {log_path}",
+        "",
+        _uptime_line(),
+        "",
+        "── Station activity (last 24h) ──",
+        f"Unique stations: {len(stations)} | Frames: {total_frames}",
+        "",
     ]
-
-    # Include system uptime and program uptime near the top of the summary
-    try:
-        sys_uptime_seconds = _read_system_uptime_seconds()
-        sys_uptime = _format_duration(timedelta(seconds=int(sys_uptime_seconds)))
-    except Exception:
-        sys_uptime = "unknown"
-
-    prog_uptime_seconds = max(0, time.monotonic() - _PROCESS_START_MONO)
-    prog_uptime = _format_duration(timedelta(seconds=int(prog_uptime_seconds)))
-
-    lines.extend(
-        [
-            "",
-            f"System uptime: {sys_uptime} | Program uptime: {prog_uptime}",
-            "",
-            "── Station activity (last 24h) ──",
-            f"Unique stations: {len(stations)} | Frames: {total_frames}",
-            "",
-        ]
-    )
 
     sorted_items = sorted(
         stations.items(),

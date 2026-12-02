@@ -135,6 +135,36 @@ def _load_existing(config_path: Path) -> StationConfig | None:
         return None
 
 
+def _ask_keyring(
+    existing: StationConfig | None,
+    callsign: str,
+    passcode: str,
+    update_keyring: bool,
+) -> bool:
+    """Ask whether to keep the passcode in the system keyring; return the answer."""
+    use_keyring = bool(getattr(existing, "passcode_in_keyring", False))
+    if config_module.keyring_supported():
+        if not _prompt_yes_no(
+            "Store APRS-IS passcode in system keyring?",
+            default=use_keyring,
+        ):
+            if use_keyring and update_keyring:
+                config_module.delete_passcode_from_keyring(callsign)
+            return False
+        try:
+            if update_keyring:
+                config_module.store_passcode_in_keyring(callsign, passcode)
+        except ValueError as exc:
+            logger.warning("Keyring unavailable: %s", exc)
+            return False
+        return True
+    if use_keyring:
+        logger.warning(
+            "Existing configuration referenced keyring-stored passcode, but keyring backend is unavailable. Keeping passcode in config file."
+        )
+    return False
+
+
 def _interactive_prompt(
     existing: StationConfig | None, *, update_keyring: bool = True
 ) -> StationConfig:
@@ -155,29 +185,7 @@ def _interactive_prompt(
         "APRS-IS passcode",
         default=_default(existing, "passcode"),
     )
-    use_keyring = bool(getattr(existing, "passcode_in_keyring", False))
-    if config_module.keyring_supported():
-        store_choice = _prompt_yes_no(
-            "Store APRS-IS passcode in system keyring?",
-            default=use_keyring,
-        )
-        if store_choice:
-            try:
-                if update_keyring:
-                    config_module.store_passcode_in_keyring(callsign, passcode)
-                use_keyring = True
-            except ValueError as exc:
-                logger.warning("Keyring unavailable: %s", exc)
-                use_keyring = False
-        else:
-            if use_keyring and update_keyring:
-                config_module.delete_passcode_from_keyring(callsign)
-            use_keyring = False
-    elif use_keyring:
-        logger.warning(
-            "Existing configuration referenced keyring-stored passcode, but keyring backend is unavailable. Keeping passcode in config file."
-        )
-        use_keyring = False
+    use_keyring = _ask_keyring(existing, callsign, passcode, update_keyring)
 
     aprs_server = prompt.string(
         "APRS-IS server",
@@ -477,9 +485,8 @@ def _offer_hardware_validation(
     _run_hardware_validation(config, device)
 
 
-def _run_hardware_validation(config: StationConfig, device: str | None = None) -> None:
-    logger.info("Running hardware validation...")
-
+def _check_commands() -> None:
+    """Report which of the radio tools are on the PATH."""
     command_checks = {
         "rtl_fm": "RTL-SDR capture utility",
         "rtl_test": "RTL-SDR self-test",
@@ -492,68 +499,59 @@ def _run_hardware_validation(config: StationConfig, device: str | None = None) -
         else:
             logger.warning("[WARNING] %s: not found in PATH (%s)", command, description)
 
-    ppm_hint: str | None = None
-    if shutil.which("rtl_test"):
-        try:
-            proc = subprocess.run(
-                ["rtl_test", "-p", "-d", "0" if device is None else device],
-                capture_output=True,
-                text=True,
-                timeout=15,
-                check=False,
-            )
-            if proc.returncode == 0:
-                ppm_hint = _extract_ppm_from_output(proc.stdout)
-                if ppm_hint is not None:
-                    logger.info(
-                        "[OK     ] rtl_test: ppm offset %s detected; consider updating config",
-                        ppm_hint,
-                    )
-                else:
-                    logger.info(
-                        "[OK     ] rtl_test: frequency drift measurement complete"
-                    )
-            else:
-                snippet = (proc.stderr.strip() or proc.stdout.strip())[:120]
-                logger.warning(
-                    "[WARNING] rtl_test exit code %s: %s",
-                    proc.returncode,
-                    snippet,
-                )
-        except subprocess.TimeoutExpired:
-            logger.warning(
-                "[WARNING] rtl_test: timed out (ensure the SDR is connected)"
-            )
-        except OSError as exc:
-            logger.warning("[WARNING] rtl_test: failed to execute (%s)", exc)
 
-    result = probe_tcp_endpoint(config.kiss_host, config.kiss_port, timeout=1.0)
+def _measure_ppm(device: str | None) -> str | None:
+    """Run ``rtl_test -p`` and report the result; return the ppm offset if found."""
+    if not shutil.which("rtl_test"):
+        return None
+    try:
+        proc = subprocess.run(
+            ["rtl_test", "-p", "-d", "0" if device is None else device],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        logger.warning("[WARNING] rtl_test: timed out (ensure the SDR is connected)")
+        return None
+    except OSError as exc:
+        logger.warning("[WARNING] rtl_test: failed to execute (%s)", exc)
+        return None
+
+    if proc.returncode != 0:
+        snippet = (proc.stderr.strip() or proc.stdout.strip())[:120]
+        logger.warning("[WARNING] rtl_test exit code %s: %s", proc.returncode, snippet)
+        return None
+    ppm_hint = _extract_ppm_from_output(proc.stdout)
+    if ppm_hint is not None:
+        logger.info(
+            "[OK     ] rtl_test: ppm offset %s detected; consider updating config",
+            ppm_hint,
+        )
+    else:
+        logger.info("[OK     ] rtl_test: frequency drift measurement complete")
+    return ppm_hint
+
+
+def _check_endpoint(label: str, host: str, port: int, timeout: float) -> None:
+    """Report whether a TCP endpoint accepts a connection."""
+    result = probe_tcp_endpoint(host, port, timeout=timeout)
     if result.success:
-        logger.info(
-            "[OK     ] KISS: reachable at %s:%s", config.kiss_host, config.kiss_port
-        )
+        logger.info("[OK     ] %s: reachable at %s:%s", label, host, port)
     else:
         logger.warning(
-            "[WARNING] KISS: unable to reach %s:%s (%s)",
-            config.kiss_host,
-            config.kiss_port,
-            result.error,
+            "[WARNING] %s: unable to reach %s:%s (%s)", label, host, port, result.error
         )
 
-    aprs_result = probe_tcp_endpoint(config.aprs_server, config.aprs_port, timeout=2.0)
-    if aprs_result.success:
-        logger.info(
-            "[OK     ] APRS-IS: reachable at %s:%s",
-            config.aprs_server,
-            config.aprs_port,
-        )
-    else:
-        logger.warning(
-            "[WARNING] APRS-IS: unable to reach %s:%s (%s)",
-            config.aprs_server,
-            config.aprs_port,
-            aprs_result.error,
-        )
+
+def _run_hardware_validation(config: StationConfig, device: str | None = None) -> None:
+    logger.info("Running hardware validation...")
+
+    _check_commands()
+    ppm_hint = _measure_ppm(device)
+    _check_endpoint("KISS", config.kiss_host, config.kiss_port, timeout=1.0)
+    _check_endpoint("APRS-IS", config.aprs_server, config.aprs_port, timeout=2.0)
 
     _report_direwolf_log_summary()
 

@@ -8,7 +8,7 @@ import sys
 import threading
 from collections.abc import Callable, Mapping
 from queue import Queue, Empty
-from typing import Literal
+from typing import Any, Literal
 
 ColorLevel = Literal["ok", "warning", "error", "info"]
 
@@ -69,8 +69,7 @@ def start_keyboard_listener(
     """
     # Guard against test monkeypatching that removes Event.wait
     try:
-        test_event = threading.Event()
-        if not hasattr(test_event, "wait"):
+        if not hasattr(threading.Event(), "wait"):
             return None
     except Exception:
         return None
@@ -78,48 +77,14 @@ def start_keyboard_listener(
     if not sys.stdin.isatty():
         return None
 
-    try:
-        import select
-        import termios
-        import tty
-    except ImportError:
+    terminal = _enter_cbreak_mode()
+    if terminal is None:
         return None
-
-    try:
-        fd = sys.stdin.fileno()
-    except (OSError, ValueError):
-        return None
-
-    try:
-        old_settings = termios.tcgetattr(fd)
-    except termios.error:
-        return None
-
-    try:
-        tty.setcbreak(fd)
-    except termios.error:
-        return None
-
-    def restore_terminal() -> None:
-        try:
-            termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
-        except termios.error:
-            pass
+    select_module, restore_terminal = terminal
 
     def worker() -> None:
         try:
-            while not stop_event.is_set():
-                try:
-                    readable, _, _ = select.select([sys.stdin], [], [], 0.1)
-                except (OSError, ValueError):
-                    break
-                if sys.stdin in readable:
-                    try:
-                        ch = sys.stdin.read(1)
-                    except (OSError, ValueError):
-                        break
-                    if ch:
-                        command_queue.put(ch)
+            _forward_keypresses(select_module, stop_event, command_queue)
         finally:
             restore_terminal()
             atexit.unregister(restore_terminal)
@@ -130,6 +95,53 @@ def start_keyboard_listener(
     thread = threading.Thread(target=worker, name=name, daemon=True)
     thread.start()
     return thread
+
+
+def _enter_cbreak_mode() -> tuple[Any, Callable[[], None]] | None:
+    """Put stdin in cbreak mode, so single keypresses can be read.
+
+    Returns the ``select`` module and a function that restores the terminal, or
+    None if the modules are unavailable or the terminal cannot be set up.
+    """
+    try:
+        import select
+        import termios
+        import tty
+    except ImportError:
+        return None
+
+    try:
+        fd = sys.stdin.fileno()
+        old_settings = termios.tcgetattr(fd)
+        tty.setcbreak(fd)
+    except (OSError, ValueError, termios.error):
+        return None
+
+    def restore_terminal() -> None:
+        try:
+            termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
+        except termios.error:
+            pass
+
+    return select, restore_terminal
+
+
+def _forward_keypresses(
+    select_module: Any, stop_event: threading.Event, command_queue: Queue[str]
+) -> None:
+    """Read keypresses from stdin into ``command_queue`` until ``stop_event`` is set."""
+    while not stop_event.is_set():
+        try:
+            readable, _, _ = select_module.select([sys.stdin], [], [], 0.1)
+        except (OSError, ValueError):
+            break
+        if sys.stdin in readable:
+            try:
+                ch = sys.stdin.read(1)
+            except (OSError, ValueError):
+                break
+            if ch:
+                command_queue.put(ch)
 
 
 def process_commands(

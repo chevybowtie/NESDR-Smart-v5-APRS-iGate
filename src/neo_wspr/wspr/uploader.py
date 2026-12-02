@@ -151,6 +151,32 @@ class WsprUploader:
                 "next_attempt_in": remaining,
             }
 
+        attempted, succeeded, failed_items, first_error = self._upload_items(
+            items, max_items
+        )
+
+        self._rewrite_queue(failed_items)
+        result: Dict[str, Any] = {
+            "attempted": attempted,
+            "succeeded": succeeded,
+            "failed": len(failed_items),
+        }
+        if first_error:
+            result["last_error"] = first_error
+
+        if daemon and attempted > 0:
+            if succeeded == 0:
+                delay = self._record_daemon_failure()
+                result["backoff_seconds"] = delay
+            else:
+                self._reset_daemon_backoff()
+
+        return result
+
+    def _upload_items(
+        self, items: List[Dict], max_items: Optional[int]
+    ) -> tuple[int, int, List[Dict], Optional[str]]:
+        """Upload each item; return (attempted, succeeded, items to keep, first error)."""
         attempted = 0
         succeeded = 0
         failed_items: List[Dict] = []
@@ -176,29 +202,11 @@ class WsprUploader:
             else:
                 failed_items.append(spot)
                 if first_error is None:
-                    reason = (
+                    first_error = (
                         self._last_upload_error
                         or f"Upload failed for {spot.get('call')}"
                     )
-                    first_error = reason
-
-        self._rewrite_queue(failed_items)
-        result: Dict[str, Any] = {
-            "attempted": attempted,
-            "succeeded": succeeded,
-            "failed": len(failed_items),
-        }
-        if first_error:
-            result["last_error"] = first_error
-
-        if daemon and attempted > 0:
-            if succeeded == 0:
-                delay = self._record_daemon_failure()
-                result["backoff_seconds"] = delay
-            else:
-                self._reset_daemon_backoff()
-
-        return result
+        return attempted, succeeded, failed_items, first_error
 
     @property
     def last_error(self) -> Optional[str]:
@@ -207,66 +215,32 @@ class WsprUploader:
     # --- Helpers ----------------------------------------------------------
     def _build_query_params(self, spot: Dict) -> Dict | None:
         self._last_upload_error = None
-        missing: list[str] = []
 
         reporter_call = _as_str(spot.get("reporter_callsign"))
         reporter_grid = _as_str(spot.get("reporter_grid"))
-        reporter_power_raw = spot.get("reporter_power_dbm")
-        reporter_power: Optional[float] = None
-        if reporter_power_raw is not None:
-            try:
-                reporter_power = float(reporter_power_raw)
-            except (TypeError, ValueError):
-                reporter_power = None
-
+        reporter_power = _as_float(spot.get("reporter_power_dbm"))
         target_call = _as_str(spot.get("call"))
         target_grid = _as_str(spot.get("grid"))
-
-        freq_raw = spot.get("freq_hz")
-        freq_hz: Optional[float] = None
-        if freq_raw is not None:
-            try:
-                freq_hz = float(freq_raw)
-            except (TypeError, ValueError):
-                freq_hz = None
-
-        dial_freq_raw = spot.get("dial_freq_hz")
-        dial_freq_hz: Optional[float] = None
-        if dial_freq_raw is not None:
-            try:
-                dial_freq_hz = float(dial_freq_raw)
-            except (TypeError, ValueError):
-                dial_freq_hz = None
-
-        snr_raw = spot.get("snr_db")
-        snr_db: Optional[float] = None
-        if snr_raw is not None:
-            try:
-                snr_db = float(snr_raw)
-            except (TypeError, ValueError):
-                snr_db = None
-
+        freq_hz = _as_float(spot.get("freq_hz"))
+        dial_freq_hz = _as_float(spot.get("dial_freq_hz"))
+        snr_db = _as_float(spot.get("snr_db"))
         slot_start = _parse_slot_start(spot.get("slot_start_utc"))
 
-        if not reporter_call:
-            missing.append("reporter_callsign")
-        if not reporter_grid:
-            missing.append("reporter_grid")
-        if reporter_power is None:
-            missing.append("reporter_power_dbm")
-        if not target_call:
-            missing.append("call")
-        if not target_grid:
-            missing.append("grid")
-        if freq_hz is None:
-            missing.append("freq_hz")
-        if dial_freq_hz is None:
-            missing.append("dial_freq_hz")
-        if snr_db is None:
-            missing.append("snr_db")
-        if slot_start is None:
-            missing.append("slot_start_utc")
-
+        required = {
+            "reporter_callsign": reporter_call,
+            "reporter_grid": reporter_grid,
+            "reporter_power_dbm": reporter_power,
+            "call": target_call,
+            "grid": target_grid,
+            "freq_hz": freq_hz,
+            "dial_freq_hz": dial_freq_hz,
+            "snr_db": snr_db,
+            "slot_start_utc": slot_start,
+        }
+        # An empty callsign or grid counts as missing; a power of 0 dBm does not.
+        missing = [
+            name for name, value in required.items() if value is None or value == ""
+        ]
         if missing:
             missing_fields = ", ".join(sorted(missing))
             LOG.warning(
@@ -286,7 +260,7 @@ class WsprUploader:
         snr_db = cast(float, snr_db)
         reporter_power = cast(float, reporter_power)
 
-        params = {
+        return {
             "function": "wspr",
             "rcall": reporter_call,
             "rgrid": reporter_grid,
@@ -303,7 +277,6 @@ class WsprUploader:
             "version": self._version_tag,
             "mode": "2",
         }
-        return params
 
     def _perform_request(self, params: Dict[str, str], *, success_log: str) -> bool:
         function = params.get("function", "wspr")
@@ -390,3 +363,13 @@ def _as_str(value: object | None) -> Optional[str]:
         return None
     text = str(value).strip()
     return text or None
+
+
+def _as_float(value: object | None) -> Optional[float]:
+    """Return ``value`` as a float, or None if it is missing or not a number."""
+    if value is None:
+        return None
+    try:
+        return float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None

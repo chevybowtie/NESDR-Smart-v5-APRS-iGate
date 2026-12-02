@@ -201,12 +201,9 @@ def check_queue_depth(
             details={"path": str(target), "count": 0},
         )
 
-    count = 0
     try:
         with target.open("r", encoding="utf-8") as fh:
-            for line in fh:
-                if line.strip():
-                    count += 1
+            count = sum(1 for line in fh if line.strip())
     except OSError as exc:
         return QueueDepthResult(
             status="warning",
@@ -216,13 +213,11 @@ def check_queue_depth(
 
     details = {"path": str(target), "count": count}
 
-    status: CheckStatus
+    status: CheckStatus = "ok"
     if count >= error_threshold:
         status = "error"
     elif count >= warn_threshold:
         status = "warning"
-    else:
-        status = "ok"
 
     message = f"{count} item(s) queued in {label}"
     if status != "ok":

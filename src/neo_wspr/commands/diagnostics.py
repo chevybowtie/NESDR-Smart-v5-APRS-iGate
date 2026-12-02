@@ -5,8 +5,11 @@ Checks the configuration and RTL-SDR and runs upconverter detection heuristics.
 
 from __future__ import annotations
 
+import json
 import logging
 from argparse import Namespace
+from collections.abc import Sequence
+from pathlib import Path
 from typing import Any
 
 from neo_core import config as config_module
@@ -16,6 +19,51 @@ from neo_core.radio.device import choose_device, find_device_index, list_serials
 from neo_wspr.wspr.bands import BAND_DIAL_HZ, unknown_band_message
 
 LOG = logging.getLogger(__name__)
+
+
+def _log_check(title: str, status: str, message: str) -> None:
+    """Log a check's message, as a warning unless the check is ok."""
+    (LOG.info if status == "ok" else LOG.warning)("%s: %s", title, message)
+
+
+def _load_spots(spots_file: Path, band: str | None) -> list[dict[str, Any]]:
+    """Load recent spots (best-effort), limited to ``band`` if given."""
+    from neo_wspr.wspr.calibrate import load_spots_from_jsonl
+
+    spots: list[dict[str, Any]] = []
+    try:
+        spots = load_spots_from_jsonl(spots_file)
+    except Exception:
+        LOG.debug("Failed to load spots for diagnostics; proceeding without spot data")
+    if band:
+        spots = [s for s in spots if s.get("dial_freq_hz") == BAND_DIAL_HZ[band]]
+        LOG.info("Analyzing %d spot(s) on %s", len(spots), band)
+    return spots
+
+
+def _print_json(result: dict[str, Any]) -> None:
+    print(json.dumps(result, indent=2))
+
+
+def _print_table(
+    rows: Sequence[tuple[str, str, dict[str, Any]]],
+    verbose: bool,
+    spots_file: Path,
+    spots_analyzed: int,
+) -> None:
+    """Print one line per check, with the details of each if ``verbose``."""
+    for title, message, details in rows:
+        print(f"{title}: {message}")
+        if verbose:
+            for key, value in details.items():
+                print(f"    {key}: {value}")
+    if verbose:
+        print(f"Spots file: {spots_file} ({spots_analyzed} spot(s) analyzed)")
+
+
+def _section(status: str, message: str, details: dict[str, Any]) -> dict[str, Any]:
+    """One check's entry in the JSON output."""
+    return {"status": status, "message": message, "details": details}
 
 
 def run_diagnostics(args: Namespace) -> int:
@@ -30,32 +78,17 @@ def run_diagnostics(args: Namespace) -> int:
     )
 
     LOG.info("Requested WSPR diagnostics")
-    if config_status == "ok":
-        LOG.info("Configuration: %s", config_message)
-    else:
-        LOG.warning("Configuration: %s", config_message)
+    _log_check("Configuration", config_status, config_message)
     sdr_status, sdr_message, sdr_details = _check_sdr(
         getattr(args, "device_id", None), getattr(args, "config", None)
     )
-    if sdr_status == "ok":
-        LOG.info("SDR: %s", sdr_message)
-    else:
-        LOG.warning("SDR: %s", sdr_message)
+    _log_check("SDR", sdr_status, sdr_message)
     data_dir = config_module.get_mode_data_dir("wspr")
 
     from neo_wspr.wspr import diagnostics as wspr_diag
-    from neo_wspr.wspr.calibrate import load_spots_from_jsonl
 
-    # Attempt to load recent spots from data dir (best-effort)
     spots_file = data_dir / "wspr_spots.jsonl"
-    spots = []
-    try:
-        spots = load_spots_from_jsonl(spots_file)
-    except Exception:
-        LOG.debug("Failed to load spots for diagnostics; proceeding without spot data")
-    if band:
-        spots = [s for s in spots if s.get("dial_freq_hz") == BAND_DIAL_HZ[band]]
-        LOG.info("Analyzing %d spot(s) on %s", len(spots), band)
+    spots = _load_spots(spots_file, band)
 
     hint = wspr_diag.detect_upconverter_hint(spots)
     LOG.info("Upconverter diagnostic: %s", hint)
@@ -63,65 +96,40 @@ def run_diagnostics(args: Namespace) -> int:
     # HARDENING.md #10: surface low free-space as a health signal, since it
     # matters more than raw connectivity for a months-long unattended run.
     disk = check_disk_space(data_dir)
-    if disk.status == "ok":
-        LOG.info("Disk space: %s", disk.message)
-    else:
-        LOG.warning("Disk space: %s", disk.message)
+    _log_check("Disk space", disk.status, disk.message)
 
     # HARDENING.md #10: also surface a backed-up upload queue, since an
     # unreachable wsprnet.org during an outage otherwise only shows up as
     # unbounded growth of wspr_upload_queue.jsonl.
-    queue_path = data_dir / "wspr_upload_queue.jsonl"
-    queue = check_queue_depth(queue_path, label="WSPR upload queue")
-    if queue.status == "ok":
-        LOG.info("Upload queue: %s", queue.message)
-    else:
-        LOG.warning("Upload queue: %s", queue.message)
+    queue = check_queue_depth(
+        data_dir / "wspr_upload_queue.jsonl", label="WSPR upload queue"
+    )
+    _log_check("Upload queue", queue.status, queue.message)
 
-    # Emit JSON if requested
     if getattr(args, "json", False):
-        import json
-
-        result = {
-            "config": {
-                "status": config_status,
-                "message": config_message,
-                "details": config_details,
-            },
-            "sdr": {
-                "status": sdr_status,
-                "message": sdr_message,
-                "details": sdr_details,
-            },
-            "band": band,
-            "upconverter_hint": hint,
-            "spots_analyzed": len(spots),
-            "disk_space": {
-                "status": disk.status,
-                "message": disk.message,
-                "details": disk.details,
-            },
-            "upload_queue": {
-                "status": queue.status,
-                "message": queue.message,
-                "details": queue.details,
-            },
-        }
-        print(json.dumps(result, indent=2))
+        _print_json(
+            {
+                "config": _section(config_status, config_message, config_details),
+                "sdr": _section(sdr_status, sdr_message, sdr_details),
+                "band": band,
+                "upconverter_hint": hint,
+                "spots_analyzed": len(spots),
+                "disk_space": _section(disk.status, disk.message, disk.details),
+                "upload_queue": _section(queue.status, queue.message, queue.details),
+            }
+        )
     else:
-        verbose = getattr(args, "verbose", False)
-        for title, message, details in (
-            ("Configuration", config_message, config_details),
-            ("SDR", sdr_message, sdr_details),
-            ("Disk space", disk.message, disk.details),
-            ("Upload queue", queue.message, queue.details),
-        ):
-            print(f"{title}: {message}")
-            if verbose:
-                for key, value in details.items():
-                    print(f"    {key}: {value}")
-        if verbose:
-            print(f"Spots file: {spots_file} ({len(spots)} spot(s) analyzed)")
+        _print_table(
+            (
+                ("Configuration", config_message, config_details),
+                ("SDR", sdr_message, sdr_details),
+                ("Disk space", disk.message, disk.details),
+                ("Upload queue", queue.message, queue.details),
+            ),
+            getattr(args, "verbose", False),
+            spots_file,
+            len(spots),
+        )
 
     statuses = (config_status, sdr_status, disk.status, queue.status)
     return 1 if "error" in statuses else 0
