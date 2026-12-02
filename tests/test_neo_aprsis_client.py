@@ -73,7 +73,9 @@ class _FakeSocket:
         self.closed = True
 
 
-def test_connect_builds_login_with_filter_and_send_normalizes_packet(monkeypatch) -> None:
+def test_connect_builds_login_with_filter_and_send_normalizes_packet(
+    monkeypatch,
+) -> None:
     reader = _FakeReader([b"# banner\n", b"# logresp N0CALL verified\n"])
     writer = _FakeWriter()
     sock = _FakeSocket(reader, writer)
@@ -96,8 +98,18 @@ def test_connect_builds_login_with_filter_and_send_normalizes_packet(monkeypatch
     assert client._socket is None  # type: ignore[attr-defined]
 
 
-@pytest.mark.parametrize("response", [b"# logresp N0CALL unverified\n", b"# logresp N0CALL invalid\n", b"# logresp N0CALL reject\n", b"# logresp N0CALL bad\n"])
-def test_connect_rejects_failed_login_and_cleans_up(monkeypatch, response: bytes) -> None:
+@pytest.mark.parametrize(
+    "response",
+    [
+        b"# logresp N0CALL unverified\n",
+        b"# logresp N0CALL invalid\n",
+        b"# logresp N0CALL reject\n",
+        b"# logresp N0CALL bad\n",
+    ],
+)
+def test_connect_rejects_failed_login_and_cleans_up(
+    monkeypatch, response: bytes
+) -> None:
     reader = _FakeReader([response])
     writer = _FakeWriter()
     sock = _FakeSocket(reader, writer)

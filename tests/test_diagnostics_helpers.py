@@ -131,7 +131,9 @@ class _DiskUsage:
 
 
 def _write_queue(path: Path, count: int) -> None:
-    path.write_text("\n".join(f'{{"n": {i}}}' for i in range(count)) + "\n" if count else "")
+    path.write_text(
+        "\n".join(f'{{"n": {i}}}' for i in range(count)) + "\n" if count else ""
+    )
 
 
 def test_check_queue_depth_missing_file_is_ok(tmp_path: Path) -> None:

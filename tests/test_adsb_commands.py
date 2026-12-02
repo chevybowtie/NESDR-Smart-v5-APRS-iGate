@@ -40,7 +40,9 @@ def test_find_devices_prints_text_with_serial(monkeypatch, capsys) -> None:
         stderr="  0: Nooelec NESDR, SN: 67411606\n",
     )
     monkeypatch.setattr(find_devices.shutil, "which", lambda _name: "/usr/bin/rtl_test")
-    monkeypatch.setattr(find_devices.subprocess, "run", lambda *args, **kwargs: completed)
+    monkeypatch.setattr(
+        find_devices.subprocess, "run", lambda *args, **kwargs: completed
+    )
 
     result = find_devices.run_find_devices_cmd(argparse.Namespace(json=False))
 
@@ -58,7 +60,9 @@ def test_find_devices_prints_json(monkeypatch, capsys) -> None:
         stderr="",
     )
     monkeypatch.setattr(find_devices.shutil, "which", lambda _name: "rtl_test")
-    monkeypatch.setattr(find_devices.subprocess, "run", lambda *args, **kwargs: completed)
+    monkeypatch.setattr(
+        find_devices.subprocess, "run", lambda *args, **kwargs: completed
+    )
 
     result = find_devices.run_find_devices_cmd(argparse.Namespace(json=True))
 
@@ -93,7 +97,9 @@ def test_find_devices_reports_no_devices(monkeypatch, capsys) -> None:
         stderr="Failed to open rtlsdr device\n",
     )
     monkeypatch.setattr(find_devices.shutil, "which", lambda _name: "rtl_test")
-    monkeypatch.setattr(find_devices.subprocess, "run", lambda *args, **kwargs: completed)
+    monkeypatch.setattr(
+        find_devices.subprocess, "run", lambda *args, **kwargs: completed
+    )
 
     assert find_devices.run_find_devices_cmd(argparse.Namespace(json=False)) == 1
     output = capsys.readouterr().out
@@ -141,11 +147,17 @@ def test_display_aircraft_formats_and_limits_rows(capsys) -> None:
     assert "Total aircraft: 2" in output
 
 
-def test_listen_returns_error_when_aircraft_file_missing(monkeypatch, tmp_path: Path) -> None:
+def test_listen_returns_error_when_aircraft_file_missing(
+    monkeypatch, tmp_path: Path
+) -> None:
     monkeypatch.setattr(listen.config_module, "load_config", lambda: None)
-    monkeypatch.setattr(listen.config_module, "get_mode_data_dir", lambda _mode: tmp_path)
+    monkeypatch.setattr(
+        listen.config_module, "get_mode_data_dir", lambda _mode: tmp_path
+    )
     monkeypatch.setattr(listen.config_module, "get_logs_dir", lambda _mode: tmp_path)
-    monkeypatch.setattr(listen, "_find_aircraft_json", lambda: str(tmp_path / "missing.json"))
+    monkeypatch.setattr(
+        listen, "_find_aircraft_json", lambda: str(tmp_path / "missing.json")
+    )
 
     result = listen.run_listen(argparse.Namespace())
 
@@ -184,10 +196,14 @@ def test_listen_runs_capture_processes_commands_and_stops(
             self.running = False
 
     monkeypatch.setattr(listen.config_module, "load_config", lambda *_args: cfg)
-    monkeypatch.setattr(listen.config_module, "get_mode_data_dir", lambda _mode: tmp_path)
+    monkeypatch.setattr(
+        listen.config_module, "get_mode_data_dir", lambda _mode: tmp_path
+    )
     monkeypatch.setattr(listen.config_module, "get_logs_dir", lambda _mode: tmp_path)
     monkeypatch.setattr(listen, "_find_aircraft_json", lambda: str(json_path))
-    monkeypatch.setattr(listen, "start_keyboard_listener", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        listen, "start_keyboard_listener", lambda *_args, **_kwargs: None
+    )
     monkeypatch.setattr(capture_module, "AdsbCapture", FakeCapture)
     monkeypatch.setattr(
         listen,
@@ -198,11 +214,20 @@ def test_listen_runs_capture_processes_commands_and_stops(
             handlers["q"](),
         ),
     )
-    monkeypatch.setattr(listen.threading, "Timer", lambda *_args, **_kwargs: argparse.Namespace(
-        start=lambda: None, cancel=lambda: None
-    ))
+    monkeypatch.setattr(
+        listen.threading,
+        "Timer",
+        lambda *_args, **_kwargs: argparse.Namespace(
+            start=lambda: None, cancel=lambda: None
+        ),
+    )
 
-    assert listen.run_listen(argparse.Namespace(json_path=str(json_path), poll_interval=0.01)) == 0
+    assert (
+        listen.run_listen(
+            argparse.Namespace(json_path=str(json_path), poll_interval=0.01)
+        )
+        == 0
+    )
 
     output = capsys.readouterr().out
     assert "ADS-B monitoring started" in output
@@ -249,10 +274,14 @@ def test_listen_unique_aircraft_count_survives_lru_eviction(
             self.running = False
 
     monkeypatch.setattr(listen.config_module, "load_config", lambda *_args: None)
-    monkeypatch.setattr(listen.config_module, "get_mode_data_dir", lambda _mode: tmp_path)
+    monkeypatch.setattr(
+        listen.config_module, "get_mode_data_dir", lambda _mode: tmp_path
+    )
     monkeypatch.setattr(listen.config_module, "get_logs_dir", lambda _mode: tmp_path)
     monkeypatch.setattr(listen, "_find_aircraft_json", lambda: str(json_path))
-    monkeypatch.setattr(listen, "start_keyboard_listener", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        listen, "start_keyboard_listener", lambda *_args, **_kwargs: None
+    )
     monkeypatch.setattr(capture_module, "AdsbCapture", FakeCapture)
     monkeypatch.setattr(
         listen,
@@ -268,7 +297,9 @@ def test_listen_unique_aircraft_count_survives_lru_eviction(
     )
 
     assert (
-        listen.run_listen(argparse.Namespace(json_path=str(json_path), poll_interval=0.01))
+        listen.run_listen(
+            argparse.Namespace(json_path=str(json_path), poll_interval=0.01)
+        )
         == 0
     )
 
@@ -300,18 +331,25 @@ def test_listen_quiet_mode_suppresses_aircraft_display(
             self.running = False
 
     monkeypatch.setattr(listen.config_module, "load_config", lambda *_args: None)
-    monkeypatch.setattr(listen.config_module, "get_mode_data_dir", lambda _mode: tmp_path)
+    monkeypatch.setattr(
+        listen.config_module, "get_mode_data_dir", lambda _mode: tmp_path
+    )
     monkeypatch.setattr(listen.config_module, "get_logs_dir", lambda _mode: tmp_path)
     monkeypatch.setattr(listen, "_find_aircraft_json", lambda: str(json_path))
-    monkeypatch.setattr(listen, "start_keyboard_listener", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        listen, "start_keyboard_listener", lambda *_args, **_kwargs: None
+    )
     monkeypatch.setattr(capture_module, "AdsbCapture", FakeCapture)
     monkeypatch.setattr(
         listen, "process_commands", lambda _queue, handlers: handlers["q"]()
     )
 
-    assert listen.run_listen(
-        argparse.Namespace(json_path=str(json_path), poll_interval=0.01, quiet=True)
-    ) == 0
+    assert (
+        listen.run_listen(
+            argparse.Namespace(json_path=str(json_path), poll_interval=0.01, quiet=True)
+        )
+        == 0
+    )
 
     assert "ABC123" not in capsys.readouterr().out
 
@@ -354,12 +392,16 @@ def test_listen_mqtt_failure_continues_without_publisher(
             self.running = False
 
     monkeypatch.setattr(listen.config_module, "load_config", lambda *_args: cfg)
-    monkeypatch.setattr(listen.config_module, "get_mode_data_dir", lambda _mode: tmp_path)
+    monkeypatch.setattr(
+        listen.config_module, "get_mode_data_dir", lambda _mode: tmp_path
+    )
     monkeypatch.setattr(listen.config_module, "get_logs_dir", lambda _mode: tmp_path)
     monkeypatch.setattr(listen, "_find_aircraft_json", lambda: str(json_path))
     monkeypatch.setattr(mqtt_publisher, "MqttPublisher", FailingPublisher)
     monkeypatch.setattr(capture_module, "AdsbCapture", FakeCapture)
-    monkeypatch.setattr(listen, "start_keyboard_listener", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        listen, "start_keyboard_listener", lambda *_args, **_kwargs: None
+    )
     monkeypatch.setattr(
         listen, "process_commands", lambda _queue, handlers: handlers["q"]()
     )
@@ -369,7 +411,9 @@ def test_listen_mqtt_failure_continues_without_publisher(
     assert "Failed to create/connect publisher" in caplog.text
 
 
-def test_diagnostics_text_output_includes_hints_and_verbose_details(monkeypatch, capsys) -> None:
+def test_diagnostics_text_output_includes_hints_and_verbose_details(
+    monkeypatch, capsys
+) -> None:
     report = DiagnosticsReport()
     report.checks.append(
         DiagnosticResult(

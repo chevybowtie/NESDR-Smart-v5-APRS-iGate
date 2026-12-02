@@ -23,9 +23,12 @@ All notable changes to this project will be documented in this file.
 - Detection of stalled APRS-IS connections: after 90 seconds without server data the connection is aborted, discarding undelivered data, and reopened.
 
 ### Removed
+- Unused files: `wsjtx.deb`, `prep.sh`, a placeholder chat mode and `scripts/.gitkeep`.
 - The WSPR uploader's heartbeat (`send_heartbeat` and the `heartbeat_sent` output). The command line never accepted `--heartbeat`, and the call behind it could not succeed.
 
 ### Changed
+- CI runs `mypy` and also runs for `refactor/**` branches. The code was reformatted with `ruff format`.
+- Documentation: `docs/diagnostics.md` describes what the diagnostics do now, including exit codes and the APRS-IS check, which connects but does not log in.
 - `scripts/verify_release.sh` always runs `mypy`, which now reports no errors.
 - `aprs setup` asks the WSPR questions only when the configuration already has WSPR settings, no longer whenever a system keyring is available.
 - With `--json`, log messages go to standard error, so standard output holds only the JSON document.
@@ -42,6 +45,7 @@ All notable changes to this project will be documented in this file.
 - ADS-B MQTT messages and the aircraft log include an `on_ground` field.
 
 ### Fixed
+- `adsb diagnostics` no longer reports a serial number that begins with `0` or `1` as a device index; only a short number is.
 - Running the test suite no longer writes into your own `neo-rx` log files.
 - `--kiss-host` and `--kiss-port` override the configured KISS address in `aprs listen` and `aprs diagnostics`.
 - `wspr listen --band` with an unknown band is an error instead of silently monitoring 20m.

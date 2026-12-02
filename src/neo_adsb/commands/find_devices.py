@@ -19,7 +19,7 @@ def run_find_devices_cmd(args: Namespace) -> int:
     output_json = getattr(args, "json", False)
     # With --json, stdout carries only the JSON document.
     errors = sys.stderr if output_json else sys.stdout
-    
+
     rtl_test = shutil.which("rtl_test")
     if not rtl_test:
         print(
@@ -36,10 +36,10 @@ def run_find_devices_cmd(args: Namespace) -> int:
             timeout=10,
         )
         output = result.stdout + result.stderr
-        
+
         # Parse devices from output
         devices = []
-        
+
         for line in output.split("\n"):
             if line.startswith("Found") and "device(s)" in line:
                 # Skip the found line
@@ -50,13 +50,13 @@ def run_find_devices_cmd(args: Namespace) -> int:
                 first_colon_idx = line.index(":")
                 idx = line[:first_colon_idx].strip()
                 # Rest is the device description
-                device_desc = line[first_colon_idx+1:].strip()
-                
+                device_desc = line[first_colon_idx + 1 :].strip()
+
                 device = {
                     "index": idx,
                     "name": device_desc,
                 }
-                
+
                 # Extract serial if present (format: "Manufacturer, Model, SN: 67411606")
                 if "SN:" in device_desc:
                     try:
@@ -64,11 +64,12 @@ def run_find_devices_cmd(args: Namespace) -> int:
                         device["serial"] = serial
                     except (ValueError, IndexError):
                         pass
-                
+
                 devices.append(device)
-        
+
         if output_json:
             import json
+
             print(json.dumps({"devices": devices}, indent=2))
         else:
             if not devices:
@@ -77,14 +78,14 @@ def run_find_devices_cmd(args: Namespace) -> int:
                     print("\nNote: Device may be in use by readsb/dump1090.")
                     print("Check: systemctl status readsb")
                 return 1
-            
+
             print(f"Found {len(devices)} RTL-SDR device(s):\n")
             for dev in devices:
                 print(f"  Index {dev['index']}: {dev['name']}")
                 if "serial" in dev:
                     print(f"  → Use in readsb config: --device={dev['serial']}")
                 print()
-        
+
         return 0
 
     except subprocess.TimeoutExpired:

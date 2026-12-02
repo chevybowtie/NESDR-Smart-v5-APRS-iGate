@@ -614,3 +614,29 @@ def test_diagnostics_check_only_the_named_file(tmp_path: Path, monkeypatch) -> N
 
     assert result.status == "ERROR"
     assert result.details["path"] == named
+
+
+@pytest.mark.parametrize(
+    ("options", "is_index"),
+    [
+        ("--device 0", True),
+        ("--device=1", True),
+        ("--device 12345678", False),
+        ("--device 1090", False),
+        ("--device 0123abcd", False),
+        ("--device-type rtlsdr", False),
+    ],
+)
+def test_only_a_short_number_is_called_a_device_index(
+    monkeypatch, options: str, is_index: bool
+) -> None:
+    monkeypatch.setattr(adsb_checks, "_readsb_supports_rtlsdr", lambda: True)
+    adsb_checks.READSB_CONFIG.write_text(
+        f'X="--device-type rtlsdr {options} --gain 35"\n', encoding="utf-8"
+    )
+
+    result = adsb_checks.check_readsb_config()
+
+    assert (
+        any("device index" in i for i in result.details.get("issues", [])) == is_index
+    )

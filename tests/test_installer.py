@@ -603,7 +603,9 @@ def _changes(box: Sandbox) -> list[str]:
     """The privileged commands, without temporary paths."""
     shortened = []
     for call in _privileged(box.calls):
-        words = [w.rsplit("/", 1)[-1] if str(box.root) in w else w for w in call.split()]
+        words = [
+            w.rsplit("/", 1)[-1] if str(box.root) in w else w for w in call.split()
+        ]
         shortened.append(" ".join(words))
     return shortened
 

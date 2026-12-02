@@ -157,13 +157,13 @@ def test_run_diagnostics_reports_ok_disk_space(monkeypatch, tmp_path, capsys):
         diagnostics_command,
         "check_queue_depth",
         lambda _path, **_kw: QueueDepthResult(
-            status="ok", message="0 item(s) queued in WSPR upload queue", details={"count": 0}
+            status="ok",
+            message="0 item(s) queued in WSPR upload queue",
+            details={"count": 0},
         ),
     )
 
-    exit_code = diagnostics_command.run_diagnostics(
-        Namespace(config=None, json=False)
-    )
+    exit_code = diagnostics_command.run_diagnostics(Namespace(config=None, json=False))
 
     assert exit_code == 0
     captured = capsys.readouterr()
@@ -188,7 +188,9 @@ def test_run_diagnostics_json_includes_disk_space(monkeypatch, tmp_path, capsys)
         diagnostics_command,
         "check_queue_depth",
         lambda _path, **_kw: QueueDepthResult(
-            status="ok", message="0 item(s) queued in WSPR upload queue", details={"count": 0}
+            status="ok",
+            message="0 item(s) queued in WSPR upload queue",
+            details={"count": 0},
         ),
     )
 

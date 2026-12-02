@@ -34,6 +34,11 @@ _READSB_NEEDS_SUPPORT = (
 )
 
 
+def _looks_like_index(device: str) -> bool:
+    """Return True for a short number such as ``0`` or ``1``, which is an index."""
+    return device.isdigit() and len(device) <= 2
+
+
 @dataclass
 class DiagnosticResult:
     """Result of a single diagnostic check."""
@@ -161,7 +166,7 @@ def check_dump1090_running() -> DiagnosticResult:
         "checked_services": services,
         "hint": "Enable and start readsb: sudo systemctl enable --now readsb",
     }
-    
+
     # Check if readsb is in failure state and check logs
     try:
         result = subprocess.run(
@@ -302,7 +307,7 @@ def check_rtl_sdr(device: str | None = None) -> DiagnosticResult:
         elif "No supported" in output or "No device" in output:
             # Check if device appears via lsusb (may need permissions)
             lsusb_info = _check_lsusb_for_rtl()
-            
+
             if lsusb_info:
                 # Device is in lsusb but rtl_test can't access it
                 return DiagnosticResult(
@@ -359,13 +364,13 @@ def check_rtl_sdr(device: str | None = None) -> DiagnosticResult:
 
 def _check_lsusb_for_rtl() -> str | None:
     """Check if RTL-SDR device appears in lsusb output.
-    
+
     Returns device info if found, None otherwise.
     """
     lsusb = shutil.which("lsusb")
     if not lsusb:
         return None
-    
+
     try:
         result = subprocess.run(
             ["lsusb"],
@@ -374,18 +379,18 @@ def _check_lsusb_for_rtl() -> str | None:
             timeout=5,
         )
         output = result.stdout
-        
+
         # Look for common RTL-SDR USB IDs
         # RTL2832U common IDs: 0bda:2832
         # Nooelec Smart: often appears with vendor-specific IDs
         rtl_patterns = ["2832", "RTL", "NESDR", "DVB"]
-        
+
         for line in output.split("\n"):
             if any(pattern in line for pattern in rtl_patterns):
                 return line.strip()
     except (subprocess.SubprocessError, FileNotFoundError):
         pass
-    
+
     return None
 
 
@@ -546,7 +551,7 @@ def _check_readsb_reception(lines: list[str]) -> tuple[str, str, str] | None:
 
 def check_readsb_config() -> DiagnosticResult:
     """Check readsb configuration for common issues.
-    
+
     Validates:
     - Whether it can receive from an SDR at all
     - Device addressing (serial number vs index)
@@ -567,9 +572,10 @@ def check_readsb_config() -> DiagnosticResult:
         status = "OK"
 
         # Check for device indexing (fragile) vs serial number (robust)
-        if "--device 0" in config_content or "--device 1" in config_content:
+        configured = _READSB_DEVICE.search(config_content)
+        if configured and _looks_like_index(configured.group(1)):
             details["issues"].append(
-                "Using device index (--device 0/1) instead of serial number. "
+                f"Using device index (--device {configured.group(1)}) instead of serial number. "
                 "Device indexing is fragile and breaks after USB re-enumeration or thermal events. "
                 "Use --device=<SERIAL> instead (e.g., --device=67411606)."
             )
@@ -662,8 +668,7 @@ def check_readsb_device(device: str) -> DiagnosticResult | None:
     supported = _readsb_supports_rtlsdr()
     if not uses_rtlsdr or supported is False:
         message = (
-            f"The installed readsb has no RTL-SDR support, so it cannot open "
-            f"{device!r}"
+            f"The installed readsb has no RTL-SDR support, so it cannot open {device!r}"
             if uses_rtlsdr
             else f"readsb is not set to use an RTL-SDR, so it does not open {device!r}"
         )

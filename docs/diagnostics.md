@@ -5,12 +5,13 @@ Defines the behavior of mode-specific diagnostics commands (`neo-rx aprs diagnos
 ## Command Summary
 - Usage: 
   - `neo-rx aprs diagnostics [--json] [--verbose] [--device-id ID] [--kiss-host HOST] [--kiss-port PORT]`
-  - `neo-rx wspr diagnostics [--json] [--verbose] [--band 20m] [--device-id ID]`
-  - `neo-rx adsb diagnostics [--json] [--verbose] [--device-id ID]`
+  - `neo-rx wspr diagnostics [--verbose] [--band 20m] [--device-id ID]`
+  - `neo-rx adsb diagnostics [--json] [--verbose] [--device-id ID] [--json-path FILE] [--no-adsbexchange]`
 - Default output: human-readable status table.
-- `--json`: emit structured JSON suitable for scripting.
-- `--verbose`: include extended details (logs, environment info).
+- `--json`: emit structured JSON suitable for scripting (APRS and ADS-B).
+- `--verbose`: include extended details.
 - `--instance-id NAME`: check instance-specific paths and configuration.
+- Run `neo-rx <mode> diagnostics --help` for the complete list.
 
 ## Device Discovery
 
@@ -33,12 +34,10 @@ This is critical for robust configuration: use the serial number (e.g., `6741160
 
 ### 2. Configuration Validation
 - **Device Addressing**: Checks if configured to use serial number (robust) vs USB index (fragile).
-  - ⚠️ **WARNING**: USB index addressing (`--device 0`) breaks after thermal events or USB re-enumeration.
+  - ⚠️ **WARNING**: A USB index (a short number such as `--device 0`) can name a different dongle after a thermal event or USB re-enumeration. A longer number is read as a serial.
   - ✓ **RECOMMENDED**: Use serial number addressing (`--device=67411606`).
   - Use `neo-rx adsb find-devices` to discover your device's serial number.
-- **Gain Settings**: Checks if using fixed gain vs auto-gain.
-  - ⚠️ **WARNING**: Auto-gain (`--gain auto`) can cause excessive RF amplifier power draw and thermal shutdown.
-  - ✓ **RECOMMENDED**: Use fixed gain (e.g., `--gain 35`) for stability and thermal control.
+- **Gain Settings** (ADS-B, from `/etc/default/readsb`): warns when `--gain auto` is used, because a fixed gain is more predictable. The right value depends on your antenna and site; diagnostics does not choose one.
 
 ### 3. SDR Hardware
 - List RTL-SDR devices (APRS and WSPR use `pyrtlsdr`, ADS-B uses `rtl_test`).
@@ -80,10 +79,8 @@ This is critical for robust configuration: use the serial number (e.g., `6741160
   - Suggest verifying `direwolf -t 0` output if connection fails.
 
 ### 8. APRS-IS Uplink
-- Attempt TCP connection to configured APRS-IS server.
-- Perform login handshake in `-test` / no-beacon mode (or use keepalive).
-- Measure latency (connect and login response time).
-- Report number of packets forwarded during current session (if telemetry available).
+- Attempt a TCP connection to the configured APRS-IS server.
+- It does not log in, so it cannot tell you whether your callsign and passcode are accepted.
 
 ## WSPR-Specific Checks
 
@@ -111,47 +108,25 @@ This is critical for robust configuration: use the serial number (e.g., `6741160
   - WSPR: `~/.local/share/neo-rx/wspr/` (spots, queue, runs)
   - ADS-B: `~/.local/share/neo-rx/adsb/`
 
-## Output Schema
-```
-SDR:
-  status: ok|warning|error
-  message: "..."
-  device_index: 0
-  gain_db: 33.8
-  rssi_dbm: -45.3
-  sample_rate_sps: 250000
+## Output
 
-Direwolf:
-  status: ok|warning|error
-  message: "..."
-  kiss_host: "127.0.0.1"
-  kiss_port: 8001
-  last_packet_ts: "2025-10-25T17:40:22Z"
+Each check has a name, a status (`OK`, `WARNING` or `ERROR`), a message and, with `--verbose` or `--json`, details. With `--json`, ADS-B prints a report with a timestamp, an overall status and the list of checks:
 
-APRS_IS:
-  status: ok|warning|error
-  message: "..."
-  server: "noam.aprs2.net"
-  latency_ms: 120
-
-Config:
-  status: ok|warning|error
-  path: "/home/user/.config/neo-rx/config.toml"
-  updated: "2025-10-25T17:25:00Z"
-  permissions: "rw-------"
+```json
+{
+  "timestamp": "2026-01-01T12:00:00",
+  "status": "WARNING",
+  "checks": [
+    {"name": "readsb_config", "status": "WARNING", "message": "...", "details": {}}
+  ]
+}
 ```
 
-`--json` flag outputs the same information as JSON (camelCase recommended for keys).
+The APRS output is a list of sections in the same spirit (name, status, message, details). The exact check names and details change as checks are added, so treat them as informational.
 
 ## Exit Codes
-- `0`: all checks OK or warnings only.
-- `1`: one or more critical errors preventing operation (e.g., SDR not detected, Direwolf unreachable, APRS-IS authentication failure).
-
-## Implementation Notes
-- Use structured results internally (dataclasses) so both human and JSON output share logic.
-- Provide friendly remediation hints when status is warning/error.
-- Ensure diagnostics can run without SDR connected by flag `--skip-sdr` (future enhancement).
-- Add unit tests for formatting and error mapping.
+- `0`: every check is OK. For APRS and WSPR, warnings also exit `0`.
+- `1`: a check reported an error. ADS-B also exits `1` when there is only a warning.
 
 ## Log retention
 `neo-rx` rotates its own files weekly (at the end of Monday, 00:00 UTC Tuesday) and keeps 12 weeks of old copies. Each variable below changes the number of weeks:

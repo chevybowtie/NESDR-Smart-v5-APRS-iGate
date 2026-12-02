@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [ master, develop, 'feature/**' ]
+    branches: [ master, develop, 'feature/**', 'refactor/**' ]
   pull_request:
-    branches: [ master, develop, 'feature/**' ]
+    branches: [ master, develop, 'feature/**', 'refactor/**' ]
 
 jobs:
   test:
@@ -55,6 +55,10 @@ jobs:
       - name: Lint (ruff)
         run: |
           python -m ruff check src tests
+
+      - name: Type check (mypy)
+        run: |
+          python -m mypy src/
 
       - name: Run tests
         run: |

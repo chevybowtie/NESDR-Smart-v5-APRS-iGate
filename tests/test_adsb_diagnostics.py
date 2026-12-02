@@ -138,7 +138,9 @@ class TestCheckDiskSpace:
 
     def test_check_disk_space_ok(self, monkeypatch, tmp_path):
         monkeypatch.setattr(
-            diagnostics_module.config_module, "get_mode_data_dir", lambda _mode: tmp_path
+            diagnostics_module.config_module,
+            "get_mode_data_dir",
+            lambda _mode: tmp_path,
         )
         monkeypatch.setattr(
             diagnostics_module,
@@ -157,7 +159,9 @@ class TestCheckDiskSpace:
 
     def test_check_disk_space_warning(self, monkeypatch, tmp_path):
         monkeypatch.setattr(
-            diagnostics_module.config_module, "get_mode_data_dir", lambda _mode: tmp_path
+            diagnostics_module.config_module,
+            "get_mode_data_dir",
+            lambda _mode: tmp_path,
         )
         monkeypatch.setattr(
             diagnostics_module,

@@ -39,9 +39,7 @@ def _patch_signal(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_direwolf_output_reader_logs_process_output(caplog) -> None:
     caplog.set_level(logging.INFO, logger="neo_aprs.commands.listen")
-    process = cast(
-        Any, SimpleNamespace(stdout=io.BytesIO(b"audio level = 52\n"))
-    )
+    process = cast(Any, SimpleNamespace(stdout=io.BytesIO(b"audio level = 52\n")))
 
     thread = listen._start_direwolf_output_reader(process)
     assert thread is not None
@@ -476,7 +474,9 @@ def test_run_listen_receive_only_once(monkeypatch, tmp_path, caplog) -> None:
     assert "Frames processed: 1" in caplog.text
 
 
-def test_gated_packet_destination_is_not_rewritten(monkeypatch, tmp_path, caplog) -> None:
+def test_gated_packet_destination_is_not_rewritten(
+    monkeypatch, tmp_path, caplog
+) -> None:
     caplog.set_level(logging.INFO, logger="neo_aprs.commands.listen")
     caplog.clear()
     _patch_signal(monkeypatch)

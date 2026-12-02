@@ -390,12 +390,3 @@ def _as_str(value: object | None) -> Optional[str]:
         return None
     text = str(value).strip()
     return text or None
-
-
-def _as_float(value: Any | None) -> Optional[float]:
-    if value is None:
-        return None
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None

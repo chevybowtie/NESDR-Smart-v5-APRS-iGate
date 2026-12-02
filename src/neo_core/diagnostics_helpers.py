@@ -181,12 +181,16 @@ def check_queue_depth(
     warn_threshold = (
         warn_count
         if warn_count is not None
-        else _resolve_count_threshold(QUEUE_WARN_COUNT_ENV_VAR, DEFAULT_QUEUE_WARN_COUNT)
+        else _resolve_count_threshold(
+            QUEUE_WARN_COUNT_ENV_VAR, DEFAULT_QUEUE_WARN_COUNT
+        )
     )
     error_threshold = (
         error_count
         if error_count is not None
-        else _resolve_count_threshold(QUEUE_ERROR_COUNT_ENV_VAR, DEFAULT_QUEUE_ERROR_COUNT)
+        else _resolve_count_threshold(
+            QUEUE_ERROR_COUNT_ENV_VAR, DEFAULT_QUEUE_ERROR_COUNT
+        )
     )
 
     target = Path(path)

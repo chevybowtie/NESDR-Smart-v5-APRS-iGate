@@ -61,7 +61,7 @@ echo "  Installing neo-adsb..."
 
 # neo-rx (metapackage, depends on all)
 echo "  Installing neo-rx..."
-"$VENV_DIR/bin/python" -m pip install -e "$WD[dev,all]"
+"$VENV_DIR/bin/python" -m pip install -e "${WD}[dev,all]"
 
 echo "Running ruff (format + lint checks) if available"
 if "$VENV_DIR/bin/python" -m ruff --version >/dev/null 2>&1; then

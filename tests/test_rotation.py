@@ -37,7 +37,9 @@ def test_resolve_retention_weeks_falls_back_on_non_positive_value(monkeypatch) -
     assert resolve_retention_weeks(ENV_VAR) == DEFAULT_RETENTION_WEEKS
 
 
-def test_build_weekly_rotating_handler_configures_weekly_rollover(tmp_path: Path) -> None:
+def test_build_weekly_rotating_handler_configures_weekly_rollover(
+    tmp_path: Path,
+) -> None:
     handler = build_weekly_rotating_handler(tmp_path / "test.log", retention_weeks=12)
     try:
         assert isinstance(handler, logging.handlers.TimedRotatingFileHandler)
@@ -61,7 +63,9 @@ def test_rotating_jsonl_writer_appends_lines(tmp_path: Path) -> None:
     assert lines == ['{"a": 1}', '{"a": 2}']
 
 
-def test_rotating_jsonl_writer_retention_weeks_reads_env_var(monkeypatch, tmp_path: Path) -> None:
+def test_rotating_jsonl_writer_retention_weeks_reads_env_var(
+    monkeypatch, tmp_path: Path
+) -> None:
     monkeypatch.setenv(ENV_VAR, "6")
     writer = RotatingJsonlWriter(tmp_path / "data.jsonl", retention_env_var=ENV_VAR)
     try:
@@ -71,7 +75,9 @@ def test_rotating_jsonl_writer_retention_weeks_reads_env_var(monkeypatch, tmp_pa
         writer.close()
 
 
-def test_rotating_jsonl_writer_default_retention_is_twelve_weeks(monkeypatch, tmp_path: Path) -> None:
+def test_rotating_jsonl_writer_default_retention_is_twelve_weeks(
+    monkeypatch, tmp_path: Path
+) -> None:
     monkeypatch.delenv(ENV_VAR, raising=False)
     writer = RotatingJsonlWriter(tmp_path / "data.jsonl", retention_env_var=ENV_VAR)
     try:

@@ -139,7 +139,9 @@ def test_parser_rejects_incomplete_or_invalid_arguments(argv: list[str]) -> None
     assert excinfo.value.code == 2
 
 
-def test_main_configures_weekly_rotating_log_handler(monkeypatch, tmp_path: Path) -> None:
+def test_main_configures_weekly_rotating_log_handler(
+    monkeypatch, tmp_path: Path
+) -> None:
     """HARDENING.md #7: log files rotate weekly with a configurable retention."""
     monkeypatch.setenv(LOG_RETENTION_ENV_VAR, "5")
 
@@ -158,7 +160,9 @@ def test_main_configures_weekly_rotating_log_handler(monkeypatch, tmp_path: Path
     assert file_handlers[0].backupCount == 5
 
 
-def test_main_defaults_log_retention_to_twelve_weeks(monkeypatch, tmp_path: Path) -> None:
+def test_main_defaults_log_retention_to_twelve_weeks(
+    monkeypatch, tmp_path: Path
+) -> None:
     monkeypatch.delenv(LOG_RETENTION_ENV_VAR, raising=False)
 
     main(["adsb", "find-devices", "--data-dir", str(tmp_path)])
