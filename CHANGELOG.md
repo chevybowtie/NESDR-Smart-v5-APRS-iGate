@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-02
+
+WSPR mode is experimental in this release: it does not currently work end to end (see `docs/wspr.md`).
+
 ### Upgrade notes
 - Support for the old `neo-igate` names is removed. `neo-rx` no longer reads `~/.config/neo-igate`, the `NEO_IGATE_CONFIG_PATH` variable, or a passcode kept in the system keyring under the `neo-igate` service. If you still use any of them, move the folder to `~/.config/neo-rx`, set `NEO_RX_CONFIG_PATH`, or run `neo-rx aprs setup` again to store the passcode.
 - Options that did nothing are now rejected, so remove them from scripts and service files: `--device-id` on `adsb listen`, `find-devices`, `wspr scan`, `wspr calibrate`, and `wspr upload`; `--config` on `find-devices`; `--json` on `setup` and `listen` commands (`wspr setup`, which runs diagnostics, keeps it); and `wspr scan --schedule`.
@@ -22,10 +26,6 @@ All notable changes to this project will be documented in this file.
 - APRS-IS position beacon with the registered tocall `APNEO1` (override with `software_tocall`), sent after 30 seconds and then every 30 minutes.
 - APRS iGate filtering: packets with `TCPIP`, `TCPXX`, `NOGATE`, or `RFONLY` in the header, and queries, are not forwarded; third-party packets are unwrapped first. Blocked packets are logged and counted as `filtered`.
 - Detection of stalled APRS-IS connections: after 90 seconds without server data the connection is aborted, discarding undelivered data, and reopened.
-
-### Removed
-- Unused files: `wsjtx.deb`, `prep.sh`, a placeholder chat mode and `scripts/.gitkeep`.
-- The WSPR uploader's heartbeat (`send_heartbeat` and the `heartbeat_sent` output). The command line never accepted `--heartbeat`, and the call behind it could not succeed.
 
 ### Changed
 - CI runs `mypy` and also runs for `refactor/**` branches. The code was reformatted with `ruff format`.
@@ -78,6 +78,8 @@ All notable changes to this project will be documented in this file.
 - The terminal is restored (echo on) however a listener exits, including Ctrl-C and startup failures.
 
 ### Removed
+- Unused files: `wsjtx.deb`, `prep.sh`, a placeholder chat mode and `scripts/.gitkeep`.
+- The WSPR uploader's heartbeat (`send_heartbeat` and the `heartbeat_sent` output). The command line never accepted `--heartbeat`, and the call behind it could not succeed.
 - Unused code: the configuration layering module, the `NESDRBackend` radio abstraction, empty telemetry modules, the WSPR PPM apply/persist helpers and capture-cycle method, the ADS-B Exchange configuration writer, and several unused helpers.
 - Documentation of multi-file configuration layering and `NEO_RX_*__*` environment overrides, which were never connected to the application.
 

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "neo-core"
-version = "0.5.1"
+version = "0.6.0"
 description = "Neo-RX core radio and configuration utilities"
 authors = [{ name = "Paul Sturm" }]
 requires-python = ">=3.11"
@@ -47,3 +47,7 @@ asyncio_mode = "auto"
 [tool.ruff]
 line-length = 88
 src = [".", "../../tests"]
+
+[tool.ruff.lint]
+# Named so that a newer ruff with more default rules does not change the check.
+select = ["E4", "E7", "E9", "F"]
