@@ -183,18 +183,20 @@ def run_listen(args: Namespace) -> int:
         stop_event, command_queue, name="neo-rx-wspr-keyboard"
     )
 
-    def _quit() -> None:
-        print("\nExiting WSPR monitor...\n", flush=True)
-        stop_event.set()
-        capture.stop()
+    with shutdown_signals(stop_event) as begin_cleanup:
 
-    commands = {
-        "q": _quit,
-        "v": _print_version,
-        "s": lambda: _print_spot_summary(run_dir),
-    }
+        def _quit() -> None:
+            begin_cleanup()
+            print("\nExiting WSPR monitor...\n", flush=True)
+            stop_event.set()
+            capture.stop()
 
-    with shutdown_signals(stop_event):
+        commands = {
+            "q": _quit,
+            "v": _print_version,
+            "s": lambda: _print_spot_summary(run_dir),
+        }
+
         try:
             capture.start()
             _monitor(
@@ -207,6 +209,7 @@ def run_listen(args: Namespace) -> int:
         except KeyboardInterrupt:
             LOG.info("WSPR monitoring interrupted by user")
         finally:
+            begin_cleanup()
             capture.stop()
             stop_event.set()
             if kb_thread and kb_thread.is_alive():

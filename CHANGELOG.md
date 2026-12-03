@@ -55,6 +55,7 @@ WSPR mode is experimental in this release: it does not currently work end to end
 - `wspr listen` stops with an error, rather than opening the first SDR, if the saved device cannot be read.
 - `aprs listen` reports why audio capture stopped, such as `rtl_fm` not finding the SDR.
 - ADS-B and WSPR listeners shut down cleanly on `kill` or `systemctl stop`, restoring the terminal.
+- A second shutdown signal no longer interrupts a listener's cleanup, which skipped the rest of it and ended in a traceback.
 - MQTT messages that the client library reports as unsent are queued, or kept in the queue, instead of being lost.
 - KISS frames are read with the port and command in the correct halves of the type byte; unknown commands no longer crash the listener, and repeated frame delimiters no longer drop a frame.
 - APRS-IS login no longer fails because a server name or callsign contains a word such as "bad".

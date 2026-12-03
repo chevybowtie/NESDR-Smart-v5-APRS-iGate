@@ -172,10 +172,11 @@ def _listen(args: Namespace, runtime_dir: Path) -> int:
         command_queue, config_module.get_logs_dir("aprs") / "neo-rx.log", stop_event
     )
 
-    with shutdown_signals(stop_event):
+    with shutdown_signals(stop_event) as begin_cleanup:
         if not pipeline.start_audio():
             return 1
         if not pipeline.connect_kiss():
+            begin_cleanup()
             pipeline.stop_audio()
             pipeline.stop_modem()
             _join_if_alive(keyboard_thread)
@@ -193,6 +194,7 @@ def _listen(args: Namespace, runtime_dir: Path) -> int:
         except KeyboardInterrupt:
             logger.info("Stopping listener...")
         finally:
+            begin_cleanup()
             pipeline.close_kiss()
             pipeline.stop_audio()
             uplink.close()

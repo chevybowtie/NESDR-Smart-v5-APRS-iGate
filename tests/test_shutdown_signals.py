@@ -33,11 +33,40 @@ def test_signal_becomes_keyboard_interrupt(signum: signal.Signals) -> None:
     assert signal.getsignal(signum) is before
 
 
+def test_repeated_signal_does_not_interrupt_cleanup() -> None:
+    cleaned: list[str] = []
+
+    with pytest.raises(KeyboardInterrupt):
+        with shutdown_signals(threading.Event()):
+            try:
+                os.kill(os.getpid(), signal.SIGTERM)
+                time.sleep(1)
+            finally:
+                os.kill(os.getpid(), signal.SIGTERM)
+                os.kill(os.getpid(), signal.SIGINT)
+                time.sleep(0.1)
+                cleaned.append("done")
+
+    assert cleaned == ["done"]
+
+
+def test_signal_during_other_cleanup_does_not_interrupt_it() -> None:
+    stop = threading.Event()
+
+    with shutdown_signals(stop) as begin_cleanup:
+        begin_cleanup()
+        os.kill(os.getpid(), signal.SIGTERM)
+        time.sleep(0.1)
+
+    assert stop.is_set()
+
+
 def test_does_nothing_outside_the_main_thread() -> None:
     outcome: list[str] = []
 
     def worker() -> None:
-        with shutdown_signals(threading.Event()):
+        with shutdown_signals(threading.Event()) as begin_cleanup:
+            begin_cleanup()
             outcome.append("ran")
 
     thread = threading.Thread(target=worker)
@@ -58,7 +87,10 @@ class Capture:
     def add_callback(self, _): pass
     def start(self): self.running = True; print("READY", flush=True)
     def stop(self):
-        if self.running: print("CAPTURE-STOPPED", flush=True)
+        if self.running:
+            print("STOPPING", flush=True)
+            time.sleep(1)  # long enough for a second signal to arrive
+            print("CAPTURE-STOPPED", flush=True)
         self.running = False
     def is_running(self): return self.running
 
@@ -116,6 +148,9 @@ def test_killed_listener_cleans_up_and_restores_terminal(
         assert b"READY" in output, output.decode(errors="replace")
         assert not termios.tcgetattr(terminal)[3] & termios.ECHO
 
+        process.send_signal(signal.SIGTERM)
+        while b"STOPPING" not in output and time.monotonic() < deadline:
+            time.sleep(0.05)
         process.send_signal(signal.SIGTERM)
 
         assert process.wait(timeout=15) == 0

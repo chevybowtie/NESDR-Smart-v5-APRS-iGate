@@ -328,7 +328,7 @@ def _run_until_stopped(capture, monitor: _TrafficMonitor) -> None:
 
     commands = {"q": _quit, "v": monitor.show_version, "s": monitor.show_summary}
 
-    with shutdown_signals(stop_event):
+    with shutdown_signals(stop_event) as begin_cleanup:
         kb_thread = start_keyboard_listener(
             stop_event, command_queue, name="neo-rx-adsb-keyboard"
         )
@@ -345,6 +345,7 @@ def _run_until_stopped(capture, monitor: _TrafficMonitor) -> None:
         except KeyboardInterrupt:
             LOG.info("ADS-B monitoring interrupted by user")
         finally:
+            begin_cleanup()
             capture.stop()
             stop_event.set()
             if kb_thread and kb_thread.is_alive():
