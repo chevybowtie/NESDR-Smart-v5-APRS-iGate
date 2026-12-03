@@ -28,7 +28,6 @@ def isolated_user_files(
         monkeypatch.setenv(name, str(home / folder))
     for name in (
         "NEO_RX_CONFIG_PATH",
-        "NEO_IGATE_CONFIG_PATH",
         "NEO_RX_DATA_DIR",
         "NEO_RX_INSTANCE_ID",
     ):
