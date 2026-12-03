@@ -17,6 +17,8 @@ logger = logging.getLogger(__name__)
 
 
 class KISSCommand(IntEnum):
+    """KISS command codes, from the low nibble of a frame's type byte."""
+
     DATA = 0x00
     TX_DELAY = 0x01
     PERSISTENCE = 0x02
@@ -28,11 +30,15 @@ class KISSCommand(IntEnum):
 
 
 class KISSClientError(RuntimeError):
+    """Raised when the KISS connection fails."""
+
     pass
 
 
 @dataclass(slots=True)
 class KISSClientConfig:
+    """Host, port and timeout for the KISS connection to Direwolf."""
+
     host: str = "127.0.0.1"
     port: int = 8001
     timeout: float = 2.0
@@ -40,12 +46,16 @@ class KISSClientConfig:
 
 @dataclass(slots=True)
 class KISSFrame:
+    """One received KISS frame: its port, command and payload."""
+
     port: int
     command: KISSCommand
     payload: bytes
 
 
 class KISSClient:
+    """A TCP client that reads and sends KISS frames."""
+
     def __init__(self, config: KISSClientConfig | None = None) -> None:
         self._config = config or KISSClientConfig()
         self._socket: socket.socket | None = None
@@ -53,9 +63,11 @@ class KISSClient:
 
     @property
     def is_connected(self) -> bool:
+        """True while the connection is open."""
         return self._socket is not None
 
     def connect(self) -> None:
+        """Open the connection; do nothing if it is already open."""
         if self._socket is not None:
             return
         try:
@@ -71,6 +83,7 @@ class KISSClient:
         self._buffer.clear()
 
     def read_frame(self, timeout: Optional[float] = None) -> KISSFrame:
+        """Wait for the next frame; raise TimeoutError if none arrives in time."""
         sock = self._require_socket()
         sock.settimeout(timeout if timeout is not None else self._config.timeout)
         while True:
@@ -96,6 +109,7 @@ class KISSClient:
         port: int = 0,
         command: KISSCommand | int = KISSCommand.DATA,
     ) -> None:
+        """Send ``payload`` as a KISS frame on ``port`` with ``command``."""
         sock = self._require_socket()
         payload_bytes = bytes(payload)
         command_value = int(KISSCommand(command))
@@ -112,6 +126,7 @@ class KISSClient:
             raise KISSClientError(f"Failed to send KISS frame: {exc}") from exc
 
     def close(self) -> None:
+        """Close the connection and discard unread data."""
         if self._socket is None:
             return
         try:

@@ -16,4 +16,5 @@ BAND_DIAL_HZ = {
 
 
 def unknown_band_message(name: str) -> str:
+    """The error text for a band name that is not in ``BAND_DIAL_HZ``."""
     return f"Unknown band {name!r}; choose from {', '.join(BAND_DIAL_HZ)}"

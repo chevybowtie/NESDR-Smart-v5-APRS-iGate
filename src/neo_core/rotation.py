@@ -110,4 +110,5 @@ class RotatingJsonlWriter:
         self._handler.emit(record)
 
     def close(self) -> None:
+        """Close the underlying file handler."""
         self._handler.close()

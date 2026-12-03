@@ -93,6 +93,8 @@ def _remove_temp_dir(temp_dir: str, ctx, keep_temp: bool) -> None:
 
 
 class WsprDecoder:
+    """Runs the ``wsprd`` decoder on IQ samples and parses its output into spots."""
+
     def __init__(self, options: dict | None = None) -> None:
         self.options = options or {}
         self.wsprd_path = self._find_wsprd()

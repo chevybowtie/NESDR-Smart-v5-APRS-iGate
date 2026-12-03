@@ -22,6 +22,7 @@ _ANSI = {
 
 
 def supports_color() -> bool:
+    """Return True if output should be coloured: not ``NO_COLOR``, and a terminal."""
     if os.getenv("NO_COLOR"):
         return False
     return sys.stdout.isatty()
@@ -34,6 +35,7 @@ def _color_wrap(text: str, code: str, enabled: bool) -> str:
 
 
 def status_label(level: ColorLevel, *, enabled: bool = True) -> str:
+    """Return a fixed-width label such as ``[OK     ]`` for ``level``, coloured if ``enabled``."""
     normalized = level.lower()
     if normalized == "ok":
         return _color_wrap("[OK     ]", "green", enabled)

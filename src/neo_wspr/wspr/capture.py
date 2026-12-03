@@ -238,6 +238,7 @@ class WsprCapture:
         self._device = device
 
     def start(self) -> None:
+        """Start capturing in a background thread; do nothing if already started."""
         if self._running:
             LOG.warning("WSPR capture already started")
             return
@@ -251,6 +252,7 @@ class WsprCapture:
         self._thread.start()
 
     def stop(self) -> None:
+        """Stop the capture thread and close the spots file; do nothing if not running."""
         if not self._running:
             LOG.warning("WSPR capture not running")
             return
@@ -264,6 +266,7 @@ class WsprCapture:
         self._spots_writer.close()
 
     def is_running(self) -> bool:
+        """True while the capture is running; False after ``stop()`` or a failure."""
         return self._running
 
     @property

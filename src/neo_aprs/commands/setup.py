@@ -304,6 +304,7 @@ class _Prompt:
         transform: Callable[[str], str] | None = None,
         validator: Callable[[str], None] | None = None,
     ) -> str:
+        """Ask until a non-empty (and valid) answer is given; an empty answer keeps ``default``."""
         while True:
             prompt = _format_prompt(label, default)
             raw = self._input(prompt).strip()
@@ -325,6 +326,7 @@ class _Prompt:
             return value
 
     def optional_string(self, label: str, default: object | None = None) -> str | None:
+        """Ask for text; an empty answer keeps ``default``, or gives None if there is none."""
         prompt = _format_prompt(label, default)
         raw = self._input(prompt).strip()
         if not raw:
@@ -339,6 +341,7 @@ class _Prompt:
         minimum: int | None = None,
         maximum: int | None = None,
     ) -> int:
+        """Ask until the answer is an integer within ``minimum`` and ``maximum``."""
         while True:
             prompt = _format_prompt(label, default)
             raw = self._input(prompt).strip()
@@ -358,6 +361,7 @@ class _Prompt:
             return value
 
     def optional_float(self, label: str, default: object | None = None) -> float | None:
+        """Ask for a number; an empty answer keeps ``default``, or gives None if there is none."""
         while True:
             prompt = _format_prompt(label, default)
             raw = self._input(prompt).strip()
@@ -370,6 +374,7 @@ class _Prompt:
             return parsed
 
     def secret(self, label: str, default: object | None = None) -> str:
+        """Ask for a secret without echoing it, and for confirmation; empty keeps ``default``."""
         while True:
             if default is not None:
                 prompt = f"{label} [leave blank to keep existing]: "

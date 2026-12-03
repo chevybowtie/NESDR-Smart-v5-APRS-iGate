@@ -28,6 +28,8 @@ LOG = logging.getLogger(__name__)
 
 
 class MqttPublisher:
+    """Publishes JSON messages to an MQTT broker, buffering them on disk while it is unreachable."""
+
     def __init__(
         self,
         host: str = "127.0.0.1",
@@ -108,6 +110,7 @@ class MqttPublisher:
         return self._client.publish(topic, body).rc == mqtt.MQTT_ERR_SUCCESS
 
     def close(self) -> None:
+        """Stop the network loop and disconnect, ignoring errors."""
         try:
             try:
                 self._client.loop_stop()

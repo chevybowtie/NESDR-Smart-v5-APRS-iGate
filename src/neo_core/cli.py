@@ -1,3 +1,5 @@
+"""The ``neo-rx`` command line: parser and dispatch to each mode's commands."""
+
 import argparse
 import importlib
 import logging
@@ -262,6 +264,7 @@ def _add_adsb_commands(subparsers) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Build the ``neo-rx`` command line: one command group for each mode."""
     parser = argparse.ArgumentParser(
         prog="neo-rx", description="Unified CLI for APRS, WSPR, and ADS-B tools"
     )

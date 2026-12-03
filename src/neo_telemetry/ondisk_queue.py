@@ -25,6 +25,8 @@ def _utc_ts() -> str:
 
 
 class OnDiskQueue:
+    """A queue of JSON records kept as one file each in a directory, so it survives restarts."""
+
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
         self.path.mkdir(parents=True, exist_ok=True)
@@ -48,14 +50,17 @@ class OnDiskQueue:
                 pass
 
     def list(self) -> list[Path]:
+        """Return the queued files, oldest first."""
         files = [p for p in self.path.iterdir() if p.is_file() and p.suffix == ".json"]
         return sorted(files)
 
     def remove(self, p: Path) -> None:
+        """Delete one queued file, logging (not raising) if that fails."""
         try:
             p.unlink()
         except Exception:
             LOG.exception("Failed to remove queued file %s", p)
 
     def size(self) -> int:
+        """Return the number of queued records."""
         return len(self.list())

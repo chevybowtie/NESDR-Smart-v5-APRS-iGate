@@ -21,11 +21,15 @@ _LOGIN_ACCEPTED = frozenset({"verified", "ok"})
 
 
 class APRSISClientError(RuntimeError):
+    """Raised when the APRS-IS connection, login or send fails."""
+
     pass
 
 
 @dataclass(slots=True)
 class APRSISConfig:
+    """Server, login and timeout settings for an APRS-IS connection."""
+
     host: str
     port: int
     callsign: str
@@ -44,6 +48,8 @@ logger.addHandler(logging.NullHandler())
 
 
 class RetryBackoff:
+    """Delay between reconnect attempts, doubling after each failure up to a maximum."""
+
     def __init__(
         self,
         *,
@@ -67,26 +73,33 @@ class RetryBackoff:
 
     @property
     def current_delay(self) -> float:
+        """The delay the next failure will wait, in seconds."""
         return self._current
 
     def ready(self) -> bool:
+        """Return True once the delay since the last failure has passed."""
         return self._clock() >= self._next_attempt
 
     def record_failure(self) -> float:
+        """Start waiting after a failure; return the delay and lengthen the next one."""
         delay = self._current
         self._next_attempt = self._clock() + delay
         self._current = min(self._current * self._multiplier, self._max)
         return delay
 
     def record_success(self) -> None:
+        """Forget earlier failures after a successful attempt."""
         self.reset()
 
     def reset(self) -> None:
+        """Return to the shortest delay and allow an attempt now."""
         self._current = self._base
         self._next_attempt = 0.0
 
 
 class APRSISClient:
+    """A client for one APRS-IS session: log in, send packets, and detect a stalled link."""
+
     def __init__(
         self, config: APRSISConfig, *, clock: Callable[[], float] | None = None
     ) -> None:
@@ -98,6 +111,7 @@ class APRSISClient:
         self._writer: Optional[io.BufferedWriter] = None
 
     def connect(self) -> None:
+        """Open the connection and log in; do nothing if a session is already open."""
         if self._socket is not None:
             logger.debug(
                 "APRS-IS session already active for %s:%s",
@@ -141,6 +155,7 @@ class APRSISClient:
             raise
 
     def send_packet(self, packet: str | bytes) -> None:
+        """Send one packet, as text or bytes, ending it with a newline."""
         writer = self._require_writer()
         packet_bytes = (
             packet.encode("ascii", errors="replace")
@@ -185,6 +200,7 @@ class APRSISClient:
             )
 
     def close(self) -> None:
+        """Close the connection; safe to call when it is already closed."""
         had = any(c is not None for c in (self._writer, self._reader, self._socket))
         if self._writer is not None:
             try:

@@ -210,6 +210,7 @@ class WsprUploader:
 
     @property
     def last_error(self) -> Optional[str]:
+        """The reason the latest upload failed, or None."""
         return self._last_upload_error
 
     # --- Helpers ----------------------------------------------------------
