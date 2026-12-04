@@ -1,4 +1,4 @@
-"""Local lightweight stub for rtlsdr to support tests.
+"""Stand-in for pyrtlsdr, used only by the tests.
 
 Provides a minimal `RtlSdr` class so tests can patch methods without
 pulling in external dependencies.

@@ -65,6 +65,9 @@ packages = []
 [tool.pytest.ini_options]
 addopts = "-ra"
 testpaths = ["tests"]
+# A stand-in for pyrtlsdr, so that tests need no RTL-SDR library. It must stay
+# out of src/, where PYTHONPATH=src would load it in place of the real one.
+pythonpath = ["tests/stubs"]
 asyncio_mode = "auto"
 filterwarnings = [
     "ignore:pkg_resources is deprecated:UserWarning",
