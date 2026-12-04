@@ -471,3 +471,12 @@ def test_setup_existing_noninteractive_config_is_kept(monkeypatch, capsys) -> No
 
     assert result == 0
     assert "Using existing configuration" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("show_keys", [True, False])
+def test_display_mentions_keys_only_when_they_are_read(
+    capsys: pytest.CaptureFixture[str], show_keys: bool
+) -> None:
+    listen._display_aircraft([], show_keys=show_keys)
+
+    assert ("Press 's'" in capsys.readouterr().out) is show_keys

@@ -205,6 +205,8 @@ class _TrafficMonitor:
 
     def __init__(self, *, quiet: bool) -> None:
         self._quiet = quiet
+        # Set once a keyboard listener is running; a service has none.
+        self.keys_available = False
         # Bounded LRU membership set; see UNIQUE_AIRCRAFT_CAP_ENV_VAR above.
         self._seen: OrderedDict[str, None] = OrderedDict()
         self._seen_cap = _resolve_unique_aircraft_cap()
@@ -227,7 +229,7 @@ class _TrafficMonitor:
         # Display aircraft only if not paused
         if aircraft_list and not self._quiet:
             if time.monotonic() > self._pause_until:
-                _display_aircraft(aircraft_list)
+                _display_aircraft(aircraft_list, show_keys=self.keys_available)
 
     def _remember(self, hex_id: str) -> None:
         """Count an aircraft the first time it is seen."""
@@ -332,9 +334,11 @@ def _run_until_stopped(capture, monitor: _TrafficMonitor) -> None:
         kb_thread = start_keyboard_listener(
             stop_event, command_queue, name="neo-rx-adsb-keyboard"
         )
+        monitor.keys_available = kb_thread is not None
         try:
             capture.start()
-            print("\nADS-B monitoring started. Press 's' for summary, 'q' to quit.\n")
+            keys = " Press 's' for summary, 'q' to quit." if kb_thread else ""
+            print(f"\nADS-B monitoring started.{keys}\n")
             print(
                 "View live traffic: http://localhost/tar1090/, view your contribution: https://adsbexchange.com/myip/\n",
                 flush=True,
@@ -353,7 +357,7 @@ def _run_until_stopped(capture, monitor: _TrafficMonitor) -> None:
             monitor.close()
 
 
-def _display_aircraft(aircraft_list: list) -> None:
+def _display_aircraft(aircraft_list: list, *, show_keys: bool = False) -> None:
     """Display current aircraft in a table format."""
     # Clear and redraw - simple display without curses
     header = f"{'ICAO':<8} {'Flight':<10} {'Alt(ft)':<8} {'Spd(kt)':<8} {'Track':<6} {'Lat':>10} {'Lon':>11} {'RSSI':>6}"
@@ -390,4 +394,5 @@ def _display_aircraft(aircraft_list: list) -> None:
         )
 
     print("-" * 80)
-    print(f"Total aircraft: {len(aircraft_list)} | Press 's' for summary, 'q' to quit")
+    keys = " | Press 's' for summary, 'q' to quit" if show_keys else ""
+    print(f"Total aircraft: {len(aircraft_list)}{keys}")

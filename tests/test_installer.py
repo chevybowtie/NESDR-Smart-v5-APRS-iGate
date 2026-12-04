@@ -575,6 +575,8 @@ def test_first_steps_without_adsb_are_for_aprs_only(box: Sandbox) -> None:
     steps = result.output.split("First steps:")[1]
     assert "APRS iGate (these steps are needed only for APRS)" in steps
     assert "neo-rx adsb" not in steps  # the temporary path may say "adsb"
+    assert "Running as a systemd service" in steps
+    assert "extracted/docs/INSTALL.md" in steps
 
 
 # -- ADS-B reception --------------------------------------------------------------

@@ -522,10 +522,11 @@ offer_adsb() {
 
 print_next_steps() {
   local data_dir=${NEO_RX_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/neo-rx}
-  local activate uninstall target log
+  local activate uninstall target log guide
   printf -v activate '%q' "$TARGET_DIR/.venv/bin/activate"
   printf -v uninstall '%q' "$TARGET_DIR/extracted/uninstall.sh"
   printf -v target '%q' "$TARGET_DIR"
+  printf -v guide '%q' "$TARGET_DIR/extracted/docs/INSTALL.md"
   printf -v log '%q' "$data_dir/logs/aprs/neo-rx.log"
   if [ "$DRY_RUN" -eq 1 ]; then
     success "Dry run complete; nothing was changed."
@@ -557,6 +558,10 @@ APRS iGate (these steps are needed only for APRS):
 
 Watch the APRS log while it runs:
   tail -f $log
+
+These commands run in a terminal. To run unattended, set up a service; see
+"Running as a systemd service" in:
+  $guide
 
 To uninstall:
   bash $uninstall --target-dir $target

@@ -97,6 +97,14 @@ is created, use:
 
 ## Running as a systemd service
 
+A listener can run in a terminal or as a service. A terminal suits setup and
+testing; a service suits unattended running. Set up and test in a terminal
+first (`neo-rx aprs setup`, then `neo-rx aprs listen --no-aprsis`), and quit
+with `q` before starting the service, as only one of them can use the SDR.
+
+A service has no keyboard input: `q` does nothing, and the `s` summary is not
+available. Use the commands under [Managing the service](#managing-the-service).
+
 The installer does NOT create or enable services automatically. For a
 months-scale unattended deployment, create a separate `systemd --user` unit
 per listener mode you run, and include the durability controls below —
@@ -161,10 +169,60 @@ RestartSec=10
 WantedBy=default.target
 ```
 
-Save each as `~/.config/systemd/user/neo-rx-<mode>.service`, then enable with
-`systemctl --user enable --now neo-rx-<mode>.service`. If you prefer a system
-service instead of `systemd --user`, adapt the same units under
-`/etc/systemd/system/` and drop the `%h` prefix from `ExecStart`.
+The paths assume the installer's default directory. If you installed somewhere
+else, or from a clone, change `ExecStart` to the `neo-rx` in that virtual
+environment.
+
+Save each as `~/.config/systemd/user/neo-rx-<mode>.service`, then load and
+start it:
+
+```bash
+systemctl --user daemon-reload
+systemctl --user enable --now neo-rx-<mode>.service
+```
+
+If you prefer a system service, put the unit under `/etc/systemd/system/`, add
+`User=` with your user name, write the full path in `ExecStart` in place of
+`%h`, use `WantedBy=multi-user.target`, and use `sudo systemctl` without
+`--user`.
+
+### Managing the service
+
+For APRS; replace `aprs` with `wspr` or `adsb` for the other modes.
+
+```bash
+systemctl --user status neo-rx-aprs     # is it running?
+tail -f ~/.local/share/neo-rx/logs/aprs/neo-rx.log  # watch the log
+journalctl --user -u neo-rx-aprs        # service messages, including startup errors
+systemctl --user restart neo-rx-aprs    # apply configuration changes or updates
+systemctl --user stop neo-rx-aprs       # stop until the next start
+systemctl --user disable --now neo-rx-aprs  # stop, and do not start again
+```
+
+If `journalctl --user` shows nothing, your system may not keep a per-user
+journal; try `sudo journalctl _SYSTEMD_USER_UNIT=neo-rx-aprs.service`.
+
+### Running while logged out
+
+By default, user services start when you log in and stop when you log out. To
+start them at boot and keep them running, enable lingering:
+
+```bash
+sudo loginctl enable-linger "$USER"
+```
+
+With nobody logged in:
+
+- The service may be refused access to the SDR. If so, add your user to the
+  group named in the RTL-SDR udev rules (usually `plugdev`) and reboot.
+- A passcode kept in the system keyring may not be readable, because the
+  keyring stays locked until you log in.
+
+### Preventing sleep
+
+A service does not stop the computer from suspending, and nothing is received
+while it is suspended. Turn off automatic suspend in your desktop's power
+settings.
 
 Note: `Restart=on-failure` only helps when the process exits non-zero. The WSPR
 listener does not yet do so for every SDR failure; see

@@ -187,6 +187,10 @@ def _listen(args: Namespace, runtime_dir: Path) -> int:
         )
         logger.info("Connected to Direwolf KISS port; awaiting frames...")
         uplink.start()
+        if keyboard_thread is not None:
+            logger.info(
+                "Press `s` at any time for a 24h station summary, or `q` to quit."
+            )
 
         pipeline_ok = True
         try:
@@ -753,9 +757,6 @@ class _AprsUplink:
                 "Connected to APRS-IS %s:%s",
                 self._config.host,
                 self._config.port,
-            )
-            logger.info(
-                "Press `s` at any time for a 24h station summary, or `q` to quit."
             )
         except APRSISClientError as exc:
             delay = self._backoff.record_failure()

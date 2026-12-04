@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import logging
 import signal
+import threading
 from argparse import Namespace
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -189,6 +190,22 @@ def test_direwolf_never_gets_aprs_is_settings(
     assert not path.exists()
     original = harness.config_dir / "direwolf.conf"
     assert original.read_text(encoding="utf-8") == DIREWOLF_CONF
+
+
+@pytest.mark.parametrize("has_keyboard", [True, False])
+def test_key_hint_is_logged_only_when_keys_are_read(
+    harness: ListenerHarness, monkeypatch, caplog, has_keyboard: bool
+) -> None:
+    caplog.set_level(logging.INFO, logger=listen.__name__)
+    if has_keyboard:
+        thread = threading.Thread(target=lambda: None)
+        thread.start()
+        monkeypatch.setattr(listen, "start_keyboard_listener", lambda *a, **k: thread)
+    harness.frames = [b"W1AW>APRS:>x"]
+
+    assert harness.run(no_aprsis=False) == 0
+
+    assert ("Press `s`" in caplog.text) is has_keyboard
 
 
 def test_receive_only_run_sends_nothing(harness: ListenerHarness) -> None:

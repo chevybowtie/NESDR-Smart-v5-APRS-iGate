@@ -226,6 +226,13 @@ JSON output never contains color codes.
 
 ## 6. Start listening
 
+You can run a listener two ways:
+
+- **In a terminal**, as shown below. Use this for setup, testing, and watching what is received. Press `s` for a summary and `q` to quit. It stops when you close the terminal.
+- **As a service**, for unattended running. It restarts after failures and can start at boot, but it reads no keys, so there is no `s` summary; follow its log instead. See [Running as a systemd service](docs/INSTALL.md#running-as-a-systemd-service).
+
+Only one of them can use an SDR at a time, so stop the service before running the same mode in a terminal.
+
 ```bash
 neo-rx aprs listen --no-aprsis
 ```
@@ -289,7 +296,7 @@ By default, the listener runs at `INFO` log level, which displays:
 - Each received frame with port and TNC2 packet preview
 - APRS-IS connection status and errors
 - Running totals, logged with the first frame received after each 60-second interval
-- Interactive prompts (press `s` for 24-hour summary, `q` to quit)
+- When run in a terminal, a prompt to press `s` for a 24-hour summary or `q` to quit
 
 All console output is simultaneously written to `~/.local/share/neo-rx/logs/aprs/neo-rx.log` (or `~/.local/share/neo-rx/instances/<id>/logs/aprs/neo-rx.log` when using `--instance-id`) with ISO 8601 timestamps.
 

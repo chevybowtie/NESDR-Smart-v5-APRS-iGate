@@ -55,6 +55,7 @@ WSPR mode is experimental in this release: it does not currently work end to end
 - `wspr listen` stops with an error, rather than opening the first SDR, if the saved device cannot be read.
 - `aprs listen` reports why audio capture stopped, such as `rtl_fm` not finding the SDR.
 - ADS-B and WSPR listeners shut down cleanly on `kill` or `systemctl stop`, restoring the terminal.
+- The APRS and ADS-B listeners mention the `s` and `q` keys only when they can read them, not when running as a service.
 - Running from a source checkout with `PYTHONPATH=src` no longer loads a test stub in place of `pyrtlsdr`, which made `wspr diagnostics` report "Cannot list RTL-SDR devices".
 - A second shutdown signal no longer interrupts a listener's cleanup, which skipped the rest of it and ended in a traceback.
 - MQTT messages that the client library reports as unsent are queued, or kept in the queue, instead of being lost.
