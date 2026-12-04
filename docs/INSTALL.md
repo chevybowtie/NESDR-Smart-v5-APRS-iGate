@@ -102,8 +102,8 @@ testing; a service suits unattended running. Set up and test in a terminal
 first (`neo-rx aprs setup`, then `neo-rx aprs listen --no-aprsis`), and quit
 with `q` before starting the service, as only one of them can use the SDR.
 
-A service has no keyboard input: `q` does nothing, and the `s` summary is not
-available. Use the commands under [Managing the service](#managing-the-service).
+A service has no keyboard input, so the `q` and `s` keys do nothing. Use the
+commands under [Managing the service](#managing-the-service).
 
 The installer does NOT create or enable services automatically. For a
 months-scale unattended deployment, create a separate `systemd --user` unit
@@ -188,10 +188,12 @@ If you prefer a system service, put the unit under `/etc/systemd/system/`, add
 
 ### Managing the service
 
-For APRS; replace `aprs` with `wspr` or `adsb` for the other modes.
+For APRS; replace `aprs` with `wspr` or `adsb` for the other modes, which have
+no `summary` command.
 
 ```bash
 systemctl --user status neo-rx-aprs     # is it running?
+~/.local/share/neo-rx/.venv/bin/neo-rx aprs summary  # stations heard (APRS only)
 tail -f ~/.local/share/neo-rx/logs/aprs/neo-rx.log  # watch the log
 journalctl --user -u neo-rx-aprs        # service messages, including startup errors
 systemctl --user restart neo-rx-aprs    # apply configuration changes or updates

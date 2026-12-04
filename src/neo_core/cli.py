@@ -133,6 +133,11 @@ def _add_aprs_commands(subparsers) -> None:
         help="Show Direwolf and audio-level diagnostics",
     )
 
+    aprs_summary = aprs_sub.add_parser(
+        "summary", help="Show the stations heard in the last 24 hours"
+    )
+    _add_common_flags(aprs_summary, config=False)
+
     aprs_diag = aprs_sub.add_parser("diagnostics", help="Run APRS diagnostics")
     _add_common_flags(
         aprs_diag,
@@ -287,6 +292,7 @@ _WSPR_DIAGNOSTICS = ("neo_wspr.commands.diagnostics", "run_diagnostics")
 _COMMANDS: dict[tuple[str, str], tuple[str, str]] = {
     ("aprs", "setup"): ("neo_aprs.commands.setup", "run_setup"),
     ("aprs", "listen"): ("neo_aprs.commands.listen", "run_listen"),
+    ("aprs", "summary"): ("neo_aprs.commands.listen", "run_summary"),
     ("aprs", "diagnostics"): ("neo_aprs.commands.diagnostics", "run_diagnostics"),
     ("aprs", "find-devices"): _FIND_DEVICES,
     ("wspr", "setup"): ("neo_wspr.commands.setup", "run_setup"),

@@ -1031,7 +1031,7 @@ def _read_activity(
     """
     stations: dict[str, _StationActivity] = {}
     total_frames = 0
-    with log_path.open("r", encoding="utf-8") as handle:
+    with log_path.open("r", encoding="utf-8", errors="replace") as handle:
         for raw_line in handle:
             line = raw_line.strip()
             if not line:
@@ -1061,6 +1061,32 @@ def _read_activity(
     return stations, total_frames
 
 
+def _recent_log_files(log_path: Path, cutoff: datetime) -> list[Path]:
+    """Return the log and its rotated copies that were written since ``cutoff``."""
+    # Rotation renames the log to "<name>.YYYY-MM-DD".
+    rotated = sorted(log_path.parent.glob(f"{log_path.name}.????-??-??"))
+    recent = [path for path in rotated if path.stat().st_mtime >= cutoff.timestamp()]
+    if log_path.exists():
+        recent.append(log_path)
+    return recent
+
+
+def _merge_activity(
+    log_paths: list[Path], cutoff: datetime
+) -> tuple[dict[str, _StationActivity], int]:
+    """Combine the activity recorded in several log files."""
+    stations: dict[str, _StationActivity] = {}
+    total_frames = 0
+    for path in log_paths:
+        found, frames = _read_activity(path, cutoff)
+        total_frames += frames
+        for station, activity in found.items():
+            entry = stations.setdefault(station, _StationActivity())
+            entry.count += activity.count
+            entry.last = max(entry.last, activity.last)
+    return stations, total_frames
+
+
 def _uptime_line() -> str:
     """Describe how long the system and this program have been running."""
     try:
@@ -1078,14 +1104,16 @@ def _summarize_recent_activity(
     *,
     window: timedelta = timedelta(hours=24),
     now: datetime | None = None,
+    include_uptime: bool = True,
 ) -> str:
     reference_time = now or datetime.now(timezone.utc)
-
-    if not log_path.exists():
-        return "No listener log file available yet; try again after packets arrive."
+    cutoff = reference_time - window
 
     try:
-        stations, total_frames = _read_activity(log_path, reference_time - window)
+        log_paths = _recent_log_files(log_path, cutoff)
+        if not log_paths:
+            return "No listener log file available yet; try again after packets arrive."
+        stations, total_frames = _merge_activity(log_paths, cutoff)
     except OSError as exc:
         return f"Unable to read listener log: {exc}"
 
@@ -1096,8 +1124,10 @@ def _summarize_recent_activity(
         f"Window: last {window}",
         f"Log file: {log_path}",
         "",
-        _uptime_line(),
-        "",
+    ]
+    if include_uptime:
+        lines += [_uptime_line(), ""]
+    lines += [
         "── Station activity (last 24h) ──",
         f"Unique stations: {len(stations)} | Frames: {total_frames}",
         "",
@@ -1118,6 +1148,14 @@ def _summarize_recent_activity(
         lines.append(f"… plus {remaining} more station(s)")
 
     return "\n".join(lines)
+
+
+def run_summary(args: Namespace) -> int:
+    """Print the stations heard in the last 24 hours, from the listener's log."""
+    log_path = config_module.get_logs_dir("aprs") / "neo-rx.log"
+    # This process's uptime would say nothing about the listener's.
+    print(_summarize_recent_activity(log_path, include_uptime=False))
+    return 0
 
 
 def _extract_station_from_message(message: str) -> str | None:

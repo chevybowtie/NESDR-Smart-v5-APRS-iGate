@@ -16,6 +16,7 @@ WSPR mode is experimental in this release: it does not currently work end to end
 - Check `[upconverter] enabled` in `config.toml`: earlier versions of `aprs setup` could switch it on unintentionally.
 
 ### Added
+- `neo-rx aprs summary` shows the stations heard in the last 24 hours, for use when the listener runs as a service.
 - `install.sh --adsb` (also offered interactively, default no) sets up ADS-B reception: `readsb` with RTL-SDR support and the `tar1090` map, using wiedehopf's install script, then points `readsb` at the chosen SDR. `--adsb-device` names it.
 - The installer's closing steps show the ADS-B commands after ADS-B setup, and mark the APRS steps as needed only for APRS.
 - An RTL-SDR can be saved for each mode in a `[devices]` table in `config.toml`, using `setup --device-id`. `listen` and `diagnostics` use it unless `--device-id` is given, and warn when two modes name the same device.
@@ -56,6 +57,7 @@ WSPR mode is experimental in this release: it does not currently work end to end
 - `aprs listen` reports why audio capture stopped, such as `rtl_fm` not finding the SDR.
 - ADS-B and WSPR listeners shut down cleanly on `kill` or `systemctl stop`, restoring the terminal.
 - The APRS and ADS-B listeners mention the `s` and `q` keys only when they can read them, not when running as a service.
+- The 24-hour station summary includes frames from a log that has just been rotated.
 - Running from a source checkout with `PYTHONPATH=src` no longer loads a test stub in place of `pyrtlsdr`, which made `wspr diagnostics` report "Cannot list RTL-SDR devices".
 - A second shutdown signal no longer interrupts a listener's cleanup, which skipped the rest of it and ended in a traceback.
 - MQTT messages that the client library reports as unsent are queued, or kept in the queue, instead of being lost.

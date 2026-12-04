@@ -229,9 +229,11 @@ JSON output never contains color codes.
 You can run a listener two ways:
 
 - **In a terminal**, as shown below. Use this for setup, testing, and watching what is received. Press `s` for a summary and `q` to quit. It stops when you close the terminal.
-- **As a service**, for unattended running. It restarts after failures and can start at boot, but it reads no keys, so there is no `s` summary; follow its log instead. See [Running as a systemd service](docs/INSTALL.md#running-as-a-systemd-service).
+- **As a service**, for unattended running. It restarts after failures and can start at boot, but it reads no keys. Use `neo-rx aprs summary` for the APRS station summary, and follow the log for everything else. See [Running as a systemd service](docs/INSTALL.md#running-as-a-systemd-service).
 
 Only one of them can use an SDR at a time, so stop the service before running the same mode in a terminal.
+
+`neo-rx aprs summary` lists the stations heard in the last 24 hours. It reads the log, so it works while a listener is running. Add `--instance-id NAME` for a named instance.
 
 ```bash
 neo-rx aprs listen --no-aprsis

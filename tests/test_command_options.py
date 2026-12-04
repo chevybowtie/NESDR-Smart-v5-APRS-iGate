@@ -30,6 +30,7 @@ OPTIONS = {
     "aprs setup": "--config --device-id --reset --non-interactive --dry-run",
     "aprs listen": "--config --device-id --kiss-host --kiss-port --once "
     "--no-aprsis --frequency-hz --verbose",
+    "aprs summary": "",
     "aprs diagnostics": "--config --device-id --kiss-host --kiss-port --json --verbose",
     "aprs find-devices": "--json",
     "wspr setup": "--config --device-id --json",
