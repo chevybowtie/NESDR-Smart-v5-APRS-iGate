@@ -87,6 +87,9 @@ source = ["src"]
 
 [tool.coverage.report]
 show_missing = true
+# CI fails if total coverage drops below this. Raise it as coverage grows;
+# it was 86% when set, with room for small differences between Python versions.
+fail_under = 84
 
 [tool.mypy]
 python_version = "3.11"
