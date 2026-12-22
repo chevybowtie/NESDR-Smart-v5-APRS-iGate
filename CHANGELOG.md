@@ -4,9 +4,6 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-### Fixed
-- `neo-rx aprs listen` now restarts `rtl_fm` and Direwolf when the SDR drops off the USB bus and comes back. Before, `rtl_fm` stayed attached to the old connection and received nothing while the position beacon kept going. This needs the SDR to be chosen by serial number on Linux; otherwise the log says the check is off.
-
 ## [0.6.0] - 2026-12-02
 
 WSPR mode is experimental in this release: it does not currently work end to end (see `docs/wspr.md`).
@@ -58,6 +55,7 @@ WSPR mode is experimental in this release: it does not currently work end to end
 - `adsb listen --json-path` and `adsb diagnostics --json-path` use only the named file, instead of silently reading another decoder's file when it is missing. Without the option, `adsb listen` auto-detects the file, preferring `readsb`'s.
 - `wspr listen` stops with an error, rather than opening the first SDR, if the saved device cannot be read.
 - `aprs listen` reports why audio capture stopped, such as `rtl_fm` not finding the SDR.
+- `neo-rx aprs listen` now restarts `rtl_fm` and Direwolf when the SDR drops off the USB bus and comes back. Before, `rtl_fm` stayed attached to the old connection and received nothing while the position beacon kept going. This needs the SDR to be chosen by serial number on Linux; otherwise the log says the check is off.
 - ADS-B and WSPR listeners shut down cleanly on `kill` or `systemctl stop`, restoring the terminal.
 - The APRS and ADS-B listeners mention the `s` and `q` keys only when they can read them, not when running as a service.
 - The 24-hour station summary includes frames from a log that has just been rotated.

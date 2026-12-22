@@ -141,6 +141,23 @@ exhausted.
     displayed "unique aircraft seen" total is tracked separately as a plain
     counter, so it stays accurate even after old entries are evicted.
 
+## Found while running as a service
+
+12. **RESOLVED — A dongle that re-enumerated left the iGate deaf.**
+    When an SDR drops off the USB bus and comes back (a knocked cable or a
+    power glitch), it gets a new USB device number. The running `rtl_fm` kept
+    its handle to the old one: it neither exited nor received anything, so
+    items 1-2 never fired, while the position beacon made the iGate look
+    healthy. It went unnoticed for about 77 hours.
+    [`src/neo_core/radio/usb_watch.py`](src/neo_core/radio/usb_watch.py) now
+    finds the SDR by serial number in sysfs and compares its port and device
+    number every few seconds. `_ModemPipeline.restart_after_usb_change()`
+    restarts `rtl_fm` and Direwolf when the device returns under a different
+    number, without using up the failure budget unless the restart fails. The
+    check is skipped, with a log line, when the device is chosen by index,
+    when several devices share a serial number, or off Linux. It does not
+    catch an `rtl_fm` that hangs for another reason.
+
 ## Recommended priority order
 
 Items 3 and 4 below were marked done before the correction above and are only
@@ -163,7 +180,7 @@ partly done.
 ## Bottom line
 
 Findings 3 and 4 remain open for WSPR's asynchronous capture path (see the
-correction above). The other 9 findings are resolved: silent degradation in
+correction above). The other 10 findings are resolved: silent degradation in
 APRS is detected and either self-heals or exits non-zero for `Restart=on-failure`,
 JSONL/log artifacts rotate instead of growing without bound, and free disk
 space plus WSPR upload-queue depth are surfaced as diagnostics health

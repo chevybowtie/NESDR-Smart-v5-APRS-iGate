@@ -28,6 +28,19 @@ RECEIVER_OPTIONS="--device=67411606 --device-type rtlsdr --gain 35 --ppm 0"
 
 ---
 
+## iGate beacons but hears nothing
+
+**Symptoms**: `neo-rx aprs listen` keeps sending its position beacon, but the log shows no new frames for hours. `neo-rx aprs summary` shows stations last heard long ago, and `journalctl --user -u neo-rx-aprs` shows no errors.
+
+**Root cause**: the SDR dropped off the USB bus and came back, for example when the cable or dongle was knocked. It then has a new USB device number, but `rtl_fm` stays attached to the old one: it keeps running and receives nothing. To confirm, look for a line like `usb 1-4: new high-speed USB device number 20` in `journalctl -k`, with the time of your last frame just before it.
+
+**Solution**:
+1. Restart the listener: `systemctl --user restart neo-rx-aprs`.
+2. Use a serial number for the APRS device (`neo-rx aprs setup --device-id <serial>`). With a serial number, current versions notice the drop and restart `rtl_fm` and Direwolf by themselves, logging `The SDR came back on the USB bus; restarting rtl_fm/Direwolf`. With a device index, or when several dongles share one serial number, the log says `Not watching the SDR's USB connection` and you must restart it yourself. This check works on Linux only.
+3. Find out why it dropped. Secure the dongle and its cable, and avoid pulling on the antenna cable. A short cable, a different port, or a powered hub can help.
+
+---
+
 ## General Troubleshooting Tips
 - Verify the dongle is hearing RF by piping audio to PulseAudio speakers:
 	`rtl_fm -f 146520000 -M fm -s 22050 -g 35 | paplay --raw --rate=22050 --channels=1 --format=s16le --`
