@@ -154,9 +154,11 @@ def test_dry_run_changes_neither_files_nor_keyring(
     answers = {"APRS callsign-SSID": "N0CALL-10"}
     monkeypatch.setattr(
         "builtins.input",
-        lambda prompt: store_answer
-        if "keyring" in prompt
-        else next((v for k, v in answers.items() if prompt.startswith(k)), ""),
+        lambda prompt: (
+            store_answer
+            if "keyring" in prompt
+            else next((v for k, v in answers.items() if prompt.startswith(k)), "")
+        ),
     )
     monkeypatch.setattr(setup, "getpass", lambda _: "12345")
 
