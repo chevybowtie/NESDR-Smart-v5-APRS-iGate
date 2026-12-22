@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- `neo-rx aprs listen` now restarts `rtl_fm` and Direwolf when the SDR drops off the USB bus and comes back. Before, `rtl_fm` stayed attached to the old connection and received nothing while the position beacon kept going. This needs the SDR to be chosen by serial number on Linux; otherwise the log says the check is off.
+
 ## [0.6.0] - 2026-12-02
 
 WSPR mode is experimental in this release: it does not currently work end to end (see `docs/wspr.md`).

@@ -34,6 +34,7 @@ from neo_aprs.aprs.direwolf_config import write_modem_only_config
 from neo_aprs.aprs.igate import evaluate_for_gating
 from neo_core.radio.capture import AudioCaptureError, RtlFmAudioCapture, RtlFmConfig  # type: ignore[import]
 from neo_core.radio.device import DeviceChoice, choose_device
+from neo_core.radio.usb_watch import UsbDeviceWatch, UsbEvent
 
 try:
     from neo_core import __version__ as _SOFTWARE_VERSION
@@ -361,6 +362,7 @@ class _ModemPipeline:
             device=0 if settings.device is None else settings.device,
         )
         self._capture = RtlFmAudioCapture(self._rtl_config)
+        self._usb_watch = UsbDeviceWatch(settings.device)
         self._recording: wave.Wave_write | None = None
         self._direwolf: subprocess.Popen[bytes] | None = None
         self._direwolf_output: threading.Thread | None = None
@@ -405,6 +407,13 @@ class _ModemPipeline:
             return False
 
         self._start_audio_pump()
+        if self._usb_watch.arm():
+            logger.info("Watching the SDR's USB connection for drop-outs")
+        else:
+            logger.info(
+                "Not watching the SDR's USB connection: %s",
+                self._usb_watch.disabled_reason,
+            )
         return True
 
     def connect_kiss(self) -> bool:
@@ -504,6 +513,29 @@ class _ModemPipeline:
             return True
         return False
 
+    def usb_reenumerated(self) -> bool:
+        """True if the SDR dropped off the USB bus and came back.
+
+        rtl_fm keeps its handle to the old device and receives nothing, yet
+        does not exit, so only a restart helps.
+        """
+        event = self._usb_watch.poll()
+        if event is UsbEvent.GONE:
+            logger.warning("The SDR has dropped off the USB bus; waiting for it")
+        return event is UsbEvent.REAPPEARED
+
+    def restart_after_usb_change(self) -> bool:
+        """Restart the pipeline because the SDR re-enumerated.
+
+        This is not a failure, so it does not use up the failure budget unless
+        the restart itself fails. Returns False if the budget runs out.
+        """
+        logger.warning("The SDR came back on the USB bus; restarting rtl_fm/Direwolf")
+        self.close_kiss()
+        if self._restart():
+            return True
+        return self.recover("restart after the SDR re-enumerated failed")
+
     def mark_healthy(self) -> None:
         """Reset the failure budget once frames are arriving again."""
         self._failures = 0
@@ -548,6 +580,7 @@ class _ModemPipeline:
         Direwolf process was only logged, never recovered.
         """
         self._tear_down_for_restart()
+        self._usb_watch.resync()
 
         new_capture = RtlFmAudioCapture(self._rtl_config)
         try:
@@ -820,6 +853,11 @@ def _receive_frames(
 
         if pipeline.unhealthy():
             if not pipeline.recover("rtl_fm/Direwolf process died"):
+                return False
+            continue
+
+        if pipeline.usb_reenumerated():
+            if not pipeline.restart_after_usb_change():
                 return False
             continue
 
