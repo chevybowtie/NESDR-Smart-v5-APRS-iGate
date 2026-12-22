@@ -117,7 +117,9 @@ echo "Running smoke tests from installed artifacts"
 "$VERIFY_VENV/bin/python" -c "import neo_telemetry; print('✓ neo_telemetry import ok')"
 "$VERIFY_VENV/bin/python" -c "import neo_aprs; print('✓ neo_aprs import ok')"
 "$VERIFY_VENV/bin/python" -c "import neo_wspr; print('✓ neo_wspr import ok')"
-"$VERIFY_VENV/bin/python" -c "import neo_rx; print('✓ neo_rx import ok')"
+"$VERIFY_VENV/bin/python" -c "import neo_adsb; print('✓ neo_adsb import ok')"
+# neo-rx is a metapackage with no module of its own; check it is installed.
+"$VERIFY_VENV/bin/python" -c "from importlib.metadata import version; print('✓ neo-rx', version('neo-rx'), 'installed')"
 
 echo "Verifying CLI commands..."
 "$VERIFY_VENV/bin/neo-rx" --help >/dev/null

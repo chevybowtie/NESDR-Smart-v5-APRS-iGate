@@ -70,6 +70,7 @@ WSPR mode is experimental in this release: it does not currently work end to end
 - `make release` builds all six packages into `dist/`, so it lists and uploads all of them instead of only the metapackage.
 - The ADS-B listener no longer creates a log file that is never rotated, or logs each line twice with a relative data directory.
 - ADS-B diagnostics honours `--no-color` and `NO_COLOR`, and does not colour output that is not a terminal.
+- `scripts/verify_release.sh` no longer fails on `import neo_rx`, a module that no longer exists; it now checks `neo_adsb` and that the `neo-rx` metapackage is installed. `scripts/install_wsprd.sh` installs `wsprd` where `neo-wspr` looks for it.
 - `make build` stops when any package fails to build, and no longer reports "Built 0 wheels" on success.
 - Documentation: the README no longer says to `apt install readsb`; Debian's package cannot use an RTL-SDR.
 - Documentation: local wheel installation commands, and log rotation (`neo-rx` rotates its own logs; only `direwolf.log` needs `logrotate`).

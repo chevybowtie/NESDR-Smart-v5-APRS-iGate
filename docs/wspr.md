@@ -67,8 +67,7 @@ unreliable.
   second of audio on an x86-64 development machine, and about 570 MB of memory
   per two-minute slot. A Raspberry Pi is unlikely to keep up.
 - The bundled `wsprd` is an x86-64 binary and is preferred over a system
-  install, so decoding would fail on ARM. `scripts/install_wsprd.sh` still
-  installs to the removed `src/neo_rx/` path.
+  install, so decoding would fail on ARM.
 - If the RTL-SDR library cannot be imported, a stand-in meant for tests is
   installed, which turns a clear import error into a confusing one.
 
