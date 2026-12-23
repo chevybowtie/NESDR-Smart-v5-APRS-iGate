@@ -24,6 +24,7 @@ Options (when piping, put them after `bash -s --`, for example
 - `--adsb` — set up ADS-B reception: the `readsb` decoder and the `tar1090` map.
 - `--adsb-device SERIAL` — the RTL-SDR for ADS-B (serial number or index); implies `--adsb`.
 - `--target-dir PATH` — where to install (default: `~/.local/share/neo-rx`).
+- `--archive FILE|URL` — install this `.tar.gz` of the project instead of the current release. For installing another version only; see [Installing an earlier version](#installing-an-earlier-version).
 
 ## What the installer does
 
@@ -58,6 +59,84 @@ sudo apt update
 sudo apt install -y python3 python3-venv curl tar
 sudo apt install -y rtl-sdr direwolf   # radio tools
 ```
+
+## Upgrading
+
+Run the installer again. It replaces the program and keeps your configuration,
+logs, recorded data and service files, so you do not need to uninstall first.
+
+1. **Read the upgrade notes.** If you are skipping versions, read the
+   "Upgrade notes" under each version in [CHANGELOG.md](../CHANGELOG.md) between
+   yours (`neo-rx --version`) and the new one. Some releases remove options or
+   settings that an older script or service file may still use.
+2. **Stop the service**, if you run one. The installer replaces the source
+   folder that a running program was started from, and it does not stop or
+   restart services:
+
+   ```bash
+   systemctl --user stop neo-rx-aprs
+   ```
+
+   If you run `neo-rx` in a terminal instead, quit it with `q`.
+3. **Run the installer** as when installing:
+
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/chevybowtie/NESDR-Smart-v5-APRS-iGate/HEAD/install.sh | bash
+   ```
+
+   Add `-s -- --yes` after `bash` when there is no terminal to answer its
+   questions. Packages that are already installed are left alone. In testing, an
+   upgrade of an existing installation took about a minute.
+4. **Start the service and check it:**
+
+   ```bash
+   systemctl --user start neo-rx-aprs
+   ~/.local/share/neo-rx/.venv/bin/neo-rx --version
+   tail -f ~/.local/share/neo-rx/logs/aprs/neo-rx.log
+   ```
+
+   Within a minute or two the log should show the new version, `Connected to
+   APRS-IS`, a position beacon and decoded frames, with no warnings. From 0.7.0,
+   `neo-rx aprs follow` shows the same.
+
+What is kept: `~/.config/neo-rx` (including `config.toml`, the passcode and the
+saved SDR), the logs and data under `~/.local/share/neo-rx`, and your
+`systemd` unit. What is replaced: `extracted` (the source) and the packages in
+`.venv`.
+
+New settings are not added to an existing `config.toml`; the program uses its
+defaults for any that are missing. To be asked about new questions, run
+`neo-rx aprs setup` again. Press Enter at each prompt to keep your answers.
+
+The ADS-B decoder and map are not touched unless you run the installer with
+`--adsb`.
+
+### Installing an earlier version
+
+The installer installs the current release build. To install another version,
+such as an earlier one to go back to, give it that version's source with
+`--archive`. It takes a `.tar.gz` file or an `http`/`https` address. GitHub
+serves one for any commit or tag:
+`https://github.com/chevybowtie/NESDR-Smart-v5-APRS-iGate/archive/<commit-or-tag>.tar.gz`.
+You can also make a file from a clone with `git archive -o old.tar.gz <commit>`.
+
+```bash
+systemctl --user stop neo-rx-aprs
+curl -fsSL https://raw.githubusercontent.com/chevybowtie/NESDR-Smart-v5-APRS-iGate/HEAD/install.sh \
+  | bash -s -- --archive https://github.com/chevybowtie/NESDR-Smart-v5-APRS-iGate/archive/<commit-or-tag>.tar.gz
+systemctl --user start neo-rx-aprs
+```
+
+Use `--archive` only for a version other than the current release; for the
+current one, run the installer without it. Only use an archive you trust. If the
+archive cannot be read, the installer stops without installing or changing
+Neo-RX (radio tools that it offered to install first may already be in place);
+it does not fall back to the current release. Everything else is as for an upgrade, and your
+configuration is kept.
+
+A configuration written by a much newer version may hold settings that an older
+version does not know. The next run of the installer without `--archive` brings
+you back to the current release.
 
 ## Uninstalling
 
@@ -194,7 +273,8 @@ no `summary` command.
 ```bash
 systemctl --user status neo-rx-aprs     # is it running?
 ~/.local/share/neo-rx/.venv/bin/neo-rx aprs summary  # stations heard (APRS only)
-tail -f ~/.local/share/neo-rx/logs/aprs/neo-rx.log  # watch the log
+~/.local/share/neo-rx/.venv/bin/neo-rx aprs follow  # watch the log (APRS only); add --frames for packets only
+tail -f ~/.local/share/neo-rx/logs/aprs/neo-rx.log  # the same for any mode
 journalctl --user -u neo-rx-aprs        # service messages, including startup errors
 systemctl --user restart neo-rx-aprs    # apply configuration changes or updates
 systemctl --user stop neo-rx-aprs       # stop until the next start

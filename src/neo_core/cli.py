@@ -30,6 +30,13 @@ def _positive_int(value: str) -> int:
     return number
 
 
+def _non_negative_int(value: str) -> int:
+    number = int(value)
+    if number < 0:
+        raise argparse.ArgumentTypeError("must not be negative")
+    return number
+
+
 def _port(value: str) -> int:
     number = int(value)
     if not 1 <= number <= 65535:
@@ -137,6 +144,24 @@ def _add_aprs_commands(subparsers) -> None:
         "summary", help="Show the stations heard in the last 24 hours"
     )
     _add_common_flags(aprs_summary, config=False)
+
+    aprs_follow = aprs_sub.add_parser(
+        "follow", help="Show the APRS log as it is written (like tail -f)"
+    )
+    _add_common_flags(aprs_follow, config=False)
+    aprs_follow.add_argument(
+        "-n",
+        "--lines",
+        type=_non_negative_int,
+        default=20,
+        metavar="N",
+        help="Start with the last N lines (default: 20)",
+    )
+    aprs_follow.add_argument(
+        "--frames",
+        action="store_true",
+        help="Show only the decoded frames, not status messages",
+    )
 
     aprs_diag = aprs_sub.add_parser("diagnostics", help="Run APRS diagnostics")
     _add_common_flags(
@@ -293,6 +318,7 @@ _COMMANDS: dict[tuple[str, str], tuple[str, str]] = {
     ("aprs", "setup"): ("neo_aprs.commands.setup", "run_setup"),
     ("aprs", "listen"): ("neo_aprs.commands.listen", "run_listen"),
     ("aprs", "summary"): ("neo_aprs.commands.listen", "run_summary"),
+    ("aprs", "follow"): ("neo_aprs.commands.follow", "run_follow"),
     ("aprs", "diagnostics"): ("neo_aprs.commands.diagnostics", "run_diagnostics"),
     ("aprs", "find-devices"): _FIND_DEVICES,
     ("wspr", "setup"): ("neo_wspr.commands.setup", "run_setup"),

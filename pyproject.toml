@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "neo-rx"
-version = "0.6.1"
+version = "0.7.0"
 description = "Neo-RX multi-mode radio toolkit (APRS, WSPR, ADS-B, telemetry)"
 authors = [{ name = "Paul Sturm" }]
 readme = "README.md"
@@ -21,11 +21,11 @@ classifiers = [
 	"Topic :: Communications :: Ham Radio"
 ]
 dependencies = [
-	"neo-core==0.6.1",
-	"neo-aprs==0.6.1",
-	"neo-wspr==0.6.1",
-	"neo-adsb==0.6.1",
-	"neo-telemetry==0.6.1",
+	"neo-core==0.7.0",
+	"neo-aprs==0.7.0",
+	"neo-wspr==0.7.0",
+	"neo-adsb==0.7.0",
+	"neo-telemetry==0.7.0",
 ]
 
 [project.urls]
@@ -49,14 +49,14 @@ dev = [
 	"build>=1.3",
 ]
 direwolf = [
-	"neo-aprs[direwolf]==0.6.1",
+	"neo-aprs[direwolf]==0.7.0",
 ]
 all = [
-	"neo-aprs[direwolf]==0.6.1",
-	"neo-adsb==0.6.1",
+	"neo-aprs[direwolf]==0.7.0",
+	"neo-adsb==0.7.0",
 ]
 adsb = [
-	"neo-adsb==0.6.1",
+	"neo-adsb==0.7.0",
 ]
 
 [tool.setuptools]

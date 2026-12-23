@@ -48,7 +48,7 @@ It asks before installing any system packages with `sudo`, and offers to set up
 `| bash -s -- --dry-run` (preview the steps) or `| bash -s -- --target-dir PATH`
 (install somewhere other than `~/.local/share/neo-rx`). To uninstall, run
 `bash ~/.local/share/neo-rx/extracted/uninstall.sh`; your data and configuration
-are kept unless you agree to delete them. See [docs/INSTALL.md](docs/INSTALL.md)
+are kept unless you agree to delete them. To upgrade, stop any service, run the installer again, then start the service (see [Upgrading](docs/INSTALL.md#upgrading)). See [docs/INSTALL.md](docs/INSTALL.md)
 for the full walkthrough, including the systemd unit templates and manual apt
 packages.
 
@@ -231,11 +231,13 @@ JSON output never contains color codes.
 You can run a listener two ways:
 
 - **In a terminal**, as shown below. Use this for setup, testing, and watching what is received. Press `s` for a summary and `q` to quit. It stops when you close the terminal.
-- **As a service**, for unattended running. It restarts after failures and can start at boot, but it reads no keys. Use `neo-rx aprs summary` for the APRS station summary, and follow the log for everything else. See [Running as a systemd service](docs/INSTALL.md#running-as-a-systemd-service).
+- **As a service**, for unattended running. It restarts after failures and can start at boot, but it reads no keys. Use `neo-rx aprs summary` for the APRS station summary and `neo-rx aprs follow` to watch frames as they are decoded. See [Running as a systemd service](docs/INSTALL.md#running-as-a-systemd-service).
 
 Only one of them can use an SDR at a time, so stop the service before running the same mode in a terminal.
 
 `neo-rx aprs summary` lists the stations heard in the last 24 hours. It reads the log, so it works while a listener is running. Add `--instance-id NAME` for a named instance.
+
+`neo-rx aprs follow` shows the end of the log and then each new line as it is written, like `tail -f`, so you can watch a service decode. It keeps going when the log rotates, and stops with Ctrl-C. `-n N` sets how many earlier lines to start with (default 20, `0` for none), and `--frames` hides the status messages and shows only decoded frames.
 
 ```bash
 neo-rx aprs listen --no-aprsis
