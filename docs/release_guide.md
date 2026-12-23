@@ -450,6 +450,25 @@ After successful release and PyPI upload:
 
 ## CI/CD Integration
 
+### The rolling `master-latest` release
+
+`.github/workflows/generate-archive.yml` runs on every push to `master`. It
+builds `repo-master.tar.gz` from the pushed commit, moves the `master-latest`
+tag to that commit, and recreates the GitHub release as a pre-release titled
+"Development build of master (<commit>)". `install.sh` downloads that asset.
+Because the tag moves too, the release's "Source code" downloads, its date and
+its notes all match the asset. The release is deleted and created again so that
+its date is current; `install.sh` falls back to the branch archive during the
+moment in between.
+
+This is not a numbered release. Numbered versions are tagged by
+`scripts/release.py` (`make release`).
+
+To try a change to the workflow, run it from the Actions tab with a throwaway
+tag name such as `master-latest-test`, then delete that release and tag. The
+workflow refuses to publish `master-latest` from any branch but `master`. A
+manual run is only possible once the workflow file is on `master`.
+
 For automated releases via GitHub Actions:
 
 1. Store `PYPI_API_TOKEN` as GitHub repository secret

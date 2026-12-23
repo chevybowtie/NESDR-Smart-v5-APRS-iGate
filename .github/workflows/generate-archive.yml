@@ -1,8 +1,19 @@
 name: Publish master archive to Release
 
+# Every push to master replaces the rolling "master-latest" release, which is
+# what install.sh downloads. The tag is moved to the pushed commit and the
+# release is recreated, so GitHub's "Source code" downloads, the date and the
+# notes all describe the same commit as repo-master.tar.gz.
+
 on:
   push:
     branches: [ master ]
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: "Tag to publish. Use a throwaway name such as master-latest-test to try this from a branch."
+        required: true
+        default: master-latest
 
 permissions:
   contents: write
@@ -11,11 +22,21 @@ jobs:
   publish-archive:
     name: Publish archive
     runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag_name || 'master-latest' }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
+
+      - name: Refuse to move master-latest from another branch
+        run: |
+          if [ "$TAG" = master-latest ] && [ "$GITHUB_REF" != refs/heads/master ]; then
+            echo "::error::master-latest is only published from master. Run this from a branch with another tag name."
+            exit 1
+          fi
 
       - name: Create tar.gz archive of master
         run: |
@@ -23,13 +44,17 @@ jobs:
           git archive --format=tar.gz -o "$ARCHIVE" HEAD
           ls -lh "$ARCHIVE"
 
-      - name: Create or update GitHub Release and upload archive
-        uses: softprops/action-gh-release@v1
-        with:
-          tag_name: master-latest
-          name: master-latest
-          body: "Auto-generated archive for master branch"
-          files: repo-master.tar.gz
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
+      - name: Point the tag at this commit and recreate the release
+        run: |
+          commit=$(git rev-parse --short HEAD)
+          day=$(git log -1 --format=%cs)
+          git tag -f "$TAG" HEAD
+          git push --force origin "refs/tags/$TAG"
+          # install.sh falls back to the branch archive during the moment
+          # between the delete and the create.
+          gh release delete "$TAG" --yes || true
+          gh release create "$TAG" repo-master.tar.gz \
+            --verify-tag \
+            --prerelease \
+            --title "Development build of master ($commit)" \
+            --notes "Rolling build of \`master\` at commit \`$commit\`, from $day. \`install.sh\` downloads \`repo-master.tar.gz\` from this release, and the \"Source code\" downloads below are the same commit."
