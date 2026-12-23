@@ -29,7 +29,7 @@ WSPR mode is experimental in this release: it does not currently work end to end
 - Detection of stalled APRS-IS connections: after 90 seconds without server data the connection is aborted, discarding undelivered data, and reopened.
 
 ### Changed
-- CI fails if total test coverage falls below 84% (it is 86% now).
+- `make coverage` runs the tests and lists the lines no test reaches. CI fails if total test coverage falls below 84% (it is 87% now).
 - CI runs `mypy` and also runs for `refactor/**` branches. The code was reformatted with `ruff format`.
 - Documentation: `docs/diagnostics.md` describes what the diagnostics do now, including exit codes and the APRS-IS check, which connects but does not log in.
 - `scripts/verify_release.sh` always runs `mypy`, which now reports no errors.

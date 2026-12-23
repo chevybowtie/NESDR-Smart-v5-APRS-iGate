@@ -24,7 +24,8 @@ make mypy
 4. Add tests for new behavior and run the suite. Use `pytest` and prefer `caplog` for logging assertions.
 
 ```bash
-make test
+make test      # run the suite
+make coverage  # run it and list the lines no test reaches
 ```
 
 5. Open a PR targeting `develop` (or `master` depending on your workflow). Include a clear description and link related issues.

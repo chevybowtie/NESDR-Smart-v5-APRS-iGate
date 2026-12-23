@@ -2,7 +2,7 @@ PYTHON := python3
 VENV_DIR := .venv
 PACKAGES := neo_core neo_telemetry neo_aprs neo_wspr neo_adsb neo_rx
 
-.PHONY: setup test lint format lint-fix mypy build clean verify-release sync-versions
+.PHONY: setup test coverage lint format lint-fix mypy build clean verify-release sync-versions
 
 setup:
 	$(PYTHON) -m venv $(VENV_DIR)
@@ -17,6 +17,9 @@ setup:
 
 test:
 	PYTHONPATH=src $(VENV_DIR)/bin/pytest
+
+coverage:
+	PYTHONPATH=src $(VENV_DIR)/bin/pytest --cov=src --cov-report=term-missing
 
 lint:
 	$(VENV_DIR)/bin/ruff check src tests
