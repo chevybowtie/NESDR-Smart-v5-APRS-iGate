@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-22
+
 ### Changed
 - On every push to `master`, CI now moves the `master-latest` tag to that commit and recreates the release as a pre-release named after the commit, so its date, notes and "Source code" downloads match `repo-master.tar.gz`. Before, the tag stayed at an old commit. The workflow can also be run by hand with another tag name, and refuses to publish `master-latest` from any other branch.
 
