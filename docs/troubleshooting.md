@@ -55,7 +55,7 @@ RECEIVER_OPTIONS="--device=67411606 --device-type rtlsdr --gain 35 --ppm 0"
   - `-F 9` enables the low-leakage FIR filter when downsampling.
   Do not assume an option improves compatibility; retain it only when it
   produces repeatable decodes on that receiver.
-- Use `rtl_test -p` to measure your dongle's PPM error and update the config (`ppm_correction`) so rtl_fm and the CLI stay on frequency.
+- Use `neo-rx aprs setup` (it offers to measure) or `rtl_test -p`, which runs until you press Ctrl-C and prints its readings as it goes, to measure your dongle's PPM error, and update the config (`ppm_correction`) so rtl_fm and the CLI stay on frequency.
 - If the CLI isn't decoding your handheld, double-check that the handheld is
   transmitting on the frequency being monitored; small offsets are enough to
   confuse Direwolf.

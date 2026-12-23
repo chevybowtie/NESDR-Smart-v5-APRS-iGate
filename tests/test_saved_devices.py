@@ -246,6 +246,7 @@ def test_aprs_wizard_saves_and_checks_the_device(
         "_interactive_prompt",
         lambda existing, **_: existing,
     )
+    monkeypatch.setattr(aprs_setup, "_prompt_radio_settings", lambda config, *_: config)
     monkeypatch.setattr(aprs_setup, "_maybe_render_direwolf_config", lambda *_: None)
     monkeypatch.setattr(
         aprs_setup,

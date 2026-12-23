@@ -7,7 +7,12 @@ All notable changes to this project will be documented in this file.
 ### Changed
 - On every push to `master`, CI now moves the `master-latest` tag to that commit and recreates the release as a pre-release named after the commit, so its date, notes and "Source code" downloads match `repo-master.tar.gz`. Before, the tag stayed at an old commit. The workflow can also be run by hand with another tag name, and refuses to publish `master-latest` from any other branch.
 
+### Added
+- `neo-rx aprs setup` now asks for the SDR's gain and ppm correction, which it used to leave unset. For an FC0013 tuner it suggests the highest gain step, and it can measure the frequency error for you (about three minutes; the estimate is approximate).
+- `neo-rx aprs setup` now offers to save the attached RTL-SDR's serial number for APRS, or asks which to save if there are several. Before, the choice was saved only with `--device-id`, so the listener chose the device by index and its USB drop-out watch stayed off.
+
 ### Fixed
+- The setup hardware check no longer reports "rtl_test: timed out (ensure the SDR is connected)" for a working SDR. It ran `rtl_test -p`, which never exits by itself and prints to standard output, so it always timed out and could not read a result. It now identifies the SDR with `rtl_test -t` and reports its name and tuner.
 - `find-devices`, `adsb diagnostics`, `adsb setup` and `aprs setup` no longer crash when `rtl_test` or another tool prints text that is not valid UTF-8, as a dongle with a damaged EEPROM does.
 - `find-devices` no longer suggests `--device=` with nothing after it for a dongle whose serial number is empty.
 

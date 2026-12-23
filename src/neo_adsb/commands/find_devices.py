@@ -12,31 +12,12 @@ import subprocess
 import sys
 from argparse import Namespace
 
+from neo_core.radio.rtl_test import parse_devices
+
 LOG = logging.getLogger(__name__)
 
 
-def _parse_devices(output: str) -> list[dict[str, str]]:
-    """Read the devices from ``rtl_test`` output."""
-    devices = []
-    for line in output.split("\n"):
-        if line.startswith("Found") and "device(s)" in line:
-            continue
-        if line.startswith("  ") and ":" in line:
-            # Device line: "  0:  Nooelec, NESDR SMArt v5, SN: 67411606"
-            # Split on first colon only to get index
-            idx, _, device_desc = line.partition(":")
-            device = {"index": idx.strip(), "name": device_desc.strip()}
-            # Extract serial if present (format: "Manufacturer, Model, SN: 67411606")
-            # A damaged EEPROM can leave the serial empty; then there is none.
-            serial = (
-                device["name"].split("SN:")[-1].strip()
-                if "SN:" in device["name"]
-                else ""
-            )
-            if serial:
-                device["serial"] = serial
-            devices.append(device)
-    return devices
+_parse_devices = parse_devices
 
 
 def _print_devices(devices: list[dict[str, str]], output: str) -> int:

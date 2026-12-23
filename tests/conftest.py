@@ -47,3 +47,14 @@ def isolated_user_files(
             root.removeHandler(handler)
             handler.close()
     root.setLevel(level)
+
+
+@pytest.fixture(autouse=True)
+def no_attached_sdr(monkeypatch):
+    """Keep the setup wizard from running ``rtl_test`` on a real dongle."""
+    from neo_aprs.commands import setup
+    from neo_core.radio.rtl_test import SdrProbe
+
+    monkeypatch.setattr(
+        setup, "probe_sdr", lambda *_a, **_k: SdrProbe(problem="no SDR in the tests")
+    )
