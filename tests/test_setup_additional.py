@@ -11,6 +11,7 @@ import pytest
 from neo_core import config as config_module
 from neo_aprs.commands import setup
 from neo_core.config import StationConfig, save_config
+from neo_core.radio.rtl_test import probe_sdr
 
 
 def _setup_caplog(caplog, level=logging.INFO) -> None:
@@ -169,6 +170,7 @@ def test_maybe_render_direwolf_config_existing_decline(
 
 
 def test_run_hardware_validation_reports(monkeypatch, caplog) -> None:
+    monkeypatch.setattr(setup, "probe_sdr", probe_sdr)
     _setup_caplog(caplog)
     which_calls: list[str] = []
 
@@ -184,8 +186,11 @@ def test_run_hardware_validation_reports(monkeypatch, caplog) -> None:
     class DummyRunResult:
         def __init__(self) -> None:
             self.returncode = 0
-            self.stdout = "Average offset -1.2 ppm after 10 seconds"
-            self.stderr = ""
+            self.stdout = ""
+            self.stderr = (
+                "Found 1 device(s):\n  0:  Realtek, Dongle, SN: 1\n\n"
+                "Found Rafael Micro R820T tuner\n"
+            )
 
     def fake_probe(host: str, port: int, timeout: float):  # type: ignore[no-untyped-def]
         if host == "127.0.0.1":
@@ -223,7 +228,10 @@ def test_run_hardware_validation_reports(monkeypatch, caplog) -> None:
 
     setup._run_hardware_validation(cfg)
 
-    assert "rtl_test: ppm offset" in caplog.text
+    assert "SDR: 0:" not in caplog.text
+    assert (
+        "[OK     ] SDR: Realtek, Dongle, SN: 1, Rafael Micro R820T tuner" in caplog.text
+    )
     assert "KISS: reachable" in caplog.text
     assert "APRS-IS: unable" in caplog.text
     assert "Launch Direwolf" in prompt_calls[0]
@@ -232,6 +240,7 @@ def test_run_hardware_validation_reports(monkeypatch, caplog) -> None:
 
 
 def test_run_hardware_validation_launches_probe(monkeypatch, caplog) -> None:
+    monkeypatch.setattr(setup, "probe_sdr", probe_sdr)
     _setup_caplog(caplog)
     monkeypatch.setattr(setup.shutil, "which", lambda command: "/usr/bin/" + command)
     monkeypatch.setattr(
@@ -269,5 +278,5 @@ def test_run_hardware_validation_launches_probe(monkeypatch, caplog) -> None:
 
     setup._run_hardware_validation(cfg)
 
-    assert "rtl_test exit code" in caplog.text
+    assert "SDR: no RTL-SDR found" in caplog.text
     assert launch_calls == [cfg]

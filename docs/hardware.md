@@ -35,6 +35,8 @@ Give each dongle its own serial with `rtl_eeprom -d <index> -s <new serial>` and
 
 ## Measuring a dongle's frequency error
 
+`neo-rx aprs setup` can measure the error for you. It runs `rtl_test -p` for about three minutes and offers the result as the `ppm_correction`. That estimate starts out noisy and settles slowly (in one test it read -16 after a minute, against about -3 measured on the air), so treat it as a rough starting point. For a more exact value, measure against a known signal as described here.
+
 You need a strong signal on a known frequency. In the United States, a NOAA weather radio station (162.400 to 162.550 MHz) is steady and strong. Tune to it with `rtl_fm`, measure how far the carrier is from where it should be, and divide by the frequency to get ppm. `rtl_test -p` also reports a running estimate. Put the result in `ppm_correction` under `[radio]` in `config.toml`.
 
 Check it afterwards: a correct setting leaves the carrier within a few hundred hertz of the right frequency, which is well within what APRS decoding tolerates.

@@ -213,6 +213,8 @@ def test_setup_dry_run_interactive(tmp_path, monkeypatch, capsys) -> None:
             "",  # beacon comment
             "",  # kiss host default
             "",  # kiss port default
+            "",  # gain
+            "",  # ppm correction
         ]
     )
     passwords: Iterator[str] = iter(["12345", "12345"])
@@ -250,6 +252,8 @@ def test_setup_writes_direwolf_config(tmp_path, monkeypatch) -> None:
             "Test beacon comment",  # beacon comment
             "192.0.2.5",  # kiss host
             "9001",  # kiss port
+            "",  # gain
+            "",  # ppm correction
             "",  # accept default yes for direwolf config render
         ]
     )

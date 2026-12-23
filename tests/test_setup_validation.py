@@ -11,22 +11,6 @@ from neo_aprs.commands import setup
 from neo_core.config import StationConfig
 
 
-def test_extract_ppm_from_output_detects_value() -> None:
-    sample = """
-    Info: some status line
-    Average offset -0.95 ppm after 10 seconds
-    Done.
-    """
-    assert (
-        setup._extract_ppm_from_output(sample)
-        == "Average offset -0.95 ppm after 10 seconds"
-    )
-
-
-def test_extract_ppm_from_output_none() -> None:
-    assert setup._extract_ppm_from_output("No relevant measurements") is None
-
-
 def test_tail_file_returns_last_lines(tmp_path: Path) -> None:
     log_file = tmp_path / "sample.log"
     log_file.write_text("one\ntwo\nthree\nfour\n", encoding="utf-8")

@@ -180,6 +180,7 @@ def test_dry_run_reset_previews_a_fresh_setup(tmp_path: Path, monkeypatch) -> No
         return StationConfig(callsign="N0CALL-10", passcode="12345")
 
     monkeypatch.setattr(setup, "_interactive_prompt", fake_prompt)
+    monkeypatch.setattr(setup, "_prompt_radio_settings", lambda config, *_: config)
 
     setup.run_setup(_setup_args(config_path, reset=True, dry_run=True))
 

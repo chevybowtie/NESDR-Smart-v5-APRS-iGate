@@ -19,6 +19,7 @@ from neo_aprs.commands import setup as aprs_setup
 from neo_core import cli
 from neo_core import config as config_module
 from neo_core.config import StationConfig
+from neo_core.radio.rtl_test import probe_sdr
 from neo_core.radio.capture import RtlFmAudioCapture, RtlFmConfig
 from neo_core.radio.device import find_device_index
 from neo_wspr.wspr import capture as wspr_capture
@@ -345,6 +346,7 @@ def test_aprs_diagnostics_use_the_kiss_options(
 
 
 def test_setup_hardware_check_uses_the_device(monkeypatch) -> None:
+    monkeypatch.setattr(aprs_setup, "probe_sdr", probe_sdr)
     commands: list[list[str]] = []
 
     def run(cmd, **_):
@@ -374,7 +376,7 @@ def test_setup_hardware_check_uses_the_device(monkeypatch) -> None:
     )
 
     rtl_test, rtl_fm = commands[0], commands[-1]
-    assert rtl_test == ["rtl_test", "-p", "-d", "67411606"]
+    assert rtl_test == ["rtl_test", "-t", "-d", "67411606"]
     assert rtl_fm[0] == "rtl_fm"
     assert rtl_fm[rtl_fm.index("-d") + 1] == "67411606"
 

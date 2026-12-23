@@ -21,6 +21,12 @@ from neo_core import config as config_module
 from neo_core.config import StationConfig
 from neo_core.diagnostics_helpers import probe_tcp_endpoint
 from neo_core.radio.device import choose_device, save_chosen_device
+from neo_core.radio.rtl_test import (
+    DEFAULT_MEASURE_SECONDS,
+    SdrProbe,
+    measure_ppm,
+    probe_sdr,
+)
 
 CALLSIGN_PATTERN = re.compile(r"^[A-Z0-9]{1,6}-[0-9]{1,2}$")
 
@@ -64,8 +70,15 @@ def run_setup(args: Namespace) -> int:
         logger.warning("Existing configuration invalid (%s); starting fresh", exc)
         existing = None
 
+    to_save = device
     try:
         new_config = _interactive_prompt(existing, update_keyring=not dry_run)
+        probe = probe_sdr()
+        active = _device_to_check(device, config_path)
+        if device is None and active is None and not dry_run:
+            to_save = _choose_device_to_save(probe)
+            active = to_save
+        new_config = _prompt_radio_settings(new_config, active, probe)
     except KeyboardInterrupt:
         logger.info("Setup cancelled by user")
         return 1
@@ -78,10 +91,10 @@ def run_setup(args: Namespace) -> int:
     saved_path = config_module.save_config(new_config, path=config_path)
     logger.info("Configuration saved to %s", saved_path)
     logger.info("%s", config_module.config_summary(new_config))
-    if device is not None and not save_chosen_device("aprs", device, saved_path):
+    if to_save is not None and not save_chosen_device("aprs", to_save, saved_path):
         return 1
     _maybe_render_direwolf_config(new_config, saved_path.parent)
-    _offer_hardware_validation(new_config, _device_to_check(device, saved_path))
+    _offer_hardware_validation(new_config, _device_to_check(to_save, saved_path))
     return 0
 
 
@@ -107,6 +120,92 @@ def _device_to_check(requested: str | None, config_path: Path) -> str | None:
     except ValueError as exc:
         logger.warning("Cannot read the saved RTL-SDR: %s", exc)
         return None
+
+
+def _choose_device_to_save(probe: SdrProbe) -> str | None:
+    """Ask which attached RTL-SDR to save for APRS; return its serial or None.
+
+    Saving the serial lets the listener notice if the dongle drops off the bus
+    and returns, which it cannot do for a device chosen by index.
+    """
+    if not probe.devices:
+        logger.warning(
+            "No RTL-SDR to save: %s. Save one later with `setup --device-id`",
+            probe.problem or "none found",
+        )
+        return None
+    serials = probe.serials
+    if len(serials) != len(probe.devices) or len(set(serials)) != len(serials):
+        logger.warning(
+            "Not saving an RTL-SDR: not every attached one has a unique serial "
+            "number. Give each its own with `rtl_eeprom -s`, then save one with "
+            "`setup --device-id`"
+        )
+        return None
+    if len(serials) == 1:
+        question = f"Use RTL-SDR {serials[0]!r} for APRS (save its serial number)?"
+        return serials[0] if _prompt_yes_no(question, default=True) else None
+    for number, device in enumerate(probe.devices, start=1):
+        logger.info("  %d: %s", number, device["name"])
+    prompt = _Prompt(None)
+    while True:
+        choice = prompt.optional_integer(
+            "Which RTL-SDR for APRS? (number, blank to skip)"
+        )
+        if choice is None:
+            return None
+        if 1 <= choice <= len(serials):
+            return serials[choice - 1]
+        logger.warning("Enter a number from 1 to %d", len(serials))
+
+
+def _suggest_gain(probe: SdrProbe) -> float | None:
+    """Suggest the highest gain step for a tuner that is known to need it."""
+    if probe.tuner and "FC0013" in probe.tuner and probe.gains:
+        return max(probe.gains)
+    return None
+
+
+def _prompt_radio_settings(
+    config: StationConfig, device: str | None, probe: SdrProbe
+) -> StationConfig:
+    """Ask for the SDR's gain and ppm correction, which setup used to leave unset."""
+    prompt = _Prompt(config)
+    gain = config.gain
+    if not isinstance(gain, str):  # a text value such as "auto" is kept as it is
+        suggestion = _suggest_gain(probe)
+        if gain is None and suggestion is not None:
+            logger.info(
+                "This SDR has a %s tuner; suggesting its highest gain step", probe.tuner
+            )
+        gain = prompt.optional_float(
+            "RTL-SDR gain in dB (blank for automatic)",
+            default=gain if gain is not None else suggestion,
+        )
+    ppm = config.ppm_correction
+    if (
+        ppm is None
+        and probe.devices
+        and _prompt_yes_no(
+            "Measure the SDR's frequency error now? Nothing else may be using it, "
+            f"and it takes about {DEFAULT_MEASURE_SECONDS // 60} minutes",
+            default=False,
+        )
+    ):
+        logger.info("Measuring (Ctrl-C to skip)...")
+        ppm = measure_ppm(device, DEFAULT_MEASURE_SECONDS)
+        if ppm is None:
+            logger.warning("No measurement was made")
+        else:
+            logger.info(
+                "Measured %d ppm. This estimate is approximate; an offset against "
+                "a known signal is more exact (see docs/hardware.md)",
+                ppm,
+            )
+    ppm = prompt.optional_integer(
+        "RTL-SDR ppm correction (blank for none)", default=ppm
+    )
+    return replace(config, gain=gain, ppm_correction=ppm)
 
 
 def _run_non_interactive(config_path: Path) -> int:
@@ -360,6 +459,19 @@ class _Prompt:
                 continue
             return value
 
+    def optional_integer(self, label: str, default: object | None = None) -> int | None:
+        """Ask for a whole number; an empty answer keeps ``default``, or gives None."""
+        while True:
+            prompt = _format_prompt(label, default)
+            raw = self._input(prompt).strip()
+            if not raw:
+                return None if default is None else _parse_int(default)
+            parsed = _parse_int(raw)
+            if parsed is None:
+                self._echo("Enter a whole number or leave blank")
+                continue
+            return parsed
+
     def optional_float(self, label: str, default: object | None = None) -> float | None:
         """Ask for a number; an empty answer keeps ``default``, or gives None if there is none."""
         while True:
@@ -505,39 +617,15 @@ def _check_commands() -> None:
             logger.warning("[WARNING] %s: not found in PATH (%s)", command, description)
 
 
-def _measure_ppm(device: str | None) -> str | None:
-    """Run ``rtl_test -p`` and report the result; return the ppm offset if found."""
-    if not shutil.which("rtl_test"):
-        return None
-    try:
-        proc = subprocess.run(
-            ["rtl_test", "-p", "-d", "0" if device is None else device],
-            capture_output=True,
-            text=True,
-            errors="replace",
-            timeout=15,
-            check=False,
-        )
-    except subprocess.TimeoutExpired:
-        logger.warning("[WARNING] rtl_test: timed out (ensure the SDR is connected)")
-        return None
-    except OSError as exc:
-        logger.warning("[WARNING] rtl_test: failed to execute (%s)", exc)
-        return None
-
-    if proc.returncode != 0:
-        snippet = (proc.stderr.strip() or proc.stdout.strip())[:120]
-        logger.warning("[WARNING] rtl_test exit code %s: %s", proc.returncode, snippet)
-        return None
-    ppm_hint = _extract_ppm_from_output(proc.stdout)
-    if ppm_hint is not None:
-        logger.info(
-            "[OK     ] rtl_test: ppm offset %s detected; consider updating config",
-            ppm_hint,
-        )
-    else:
-        logger.info("[OK     ] rtl_test: frequency drift measurement complete")
-    return ppm_hint
+def _check_sdr(device: str | None) -> None:
+    """Report whether the RTL-SDR can be found and read."""
+    probe = probe_sdr(device)
+    if probe.problem:
+        logger.warning("[WARNING] SDR: %s", probe.problem)
+        return
+    name = probe.devices[0]["name"]
+    tuner = f", {probe.tuner} tuner" if probe.tuner else ""
+    logger.info("[OK     ] SDR: %s%s", name, tuner)
 
 
 def _check_endpoint(label: str, host: str, port: int, timeout: float) -> None:
@@ -555,7 +643,7 @@ def _run_hardware_validation(config: StationConfig, device: str | None = None) -
     logger.info("Running hardware validation...")
 
     _check_commands()
-    ppm_hint = _measure_ppm(device)
+    _check_sdr(device)
     _check_endpoint("KISS", config.kiss_host, config.kiss_port, timeout=1.0)
     _check_endpoint("APRS-IS", config.aprs_server, config.aprs_port, timeout=2.0)
 
@@ -567,20 +655,7 @@ def _run_hardware_validation(config: StationConfig, device: str | None = None) -
         ):
             _launch_direwolf_probe(config, device)
 
-    if ppm_hint is not None:
-        logger.info(
-            "Tip: set `ppm_correction` in the configuration to this value to improve tuning accuracy."
-        )
-
     logger.info("Hardware validation complete. Review warnings above for follow-up.")
-
-
-def _extract_ppm_from_output(output: str) -> str | None:
-    for line in output.splitlines():
-        line = line.strip()
-        if "ppm" in line.lower() and any(ch.isdigit() for ch in line):
-            return line
-    return None
 
 
 def _report_direwolf_log_summary() -> None:
