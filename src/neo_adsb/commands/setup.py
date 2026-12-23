@@ -181,6 +181,7 @@ def _check_mlat_environment() -> None:
             [str(venv_python), "--version"],
             capture_output=True,
             text=True,
+            errors="replace",
             timeout=5,
         )
         py_ver = ver.stdout.strip() if ver.returncode == 0 else "unknown"

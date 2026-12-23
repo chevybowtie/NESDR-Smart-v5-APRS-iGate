@@ -514,6 +514,7 @@ def _measure_ppm(device: str | None) -> str | None:
             ["rtl_test", "-p", "-d", "0" if device is None else device],
             capture_output=True,
             text=True,
+            errors="replace",
             timeout=15,
             check=False,
         )

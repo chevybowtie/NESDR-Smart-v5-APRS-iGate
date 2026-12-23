@@ -52,6 +52,31 @@ def test_find_devices_prints_text_with_serial(monkeypatch, capsys) -> None:
     assert "67411606" in output
 
 
+def test_find_devices_gives_no_readsb_hint_for_an_empty_serial(
+    monkeypatch, capsys
+) -> None:
+    completed = subprocess.CompletedProcess(
+        args=["rtl_test", "-t"],
+        returncode=0,
+        stdout="Found 1 device(s):\n",
+        stderr="  0:  Generic, RTL2832U, SN: \n",
+    )
+    monkeypatch.setattr(find_devices.shutil, "which", lambda _name: "/usr/bin/rtl_test")
+    monkeypatch.setattr(
+        find_devices.subprocess, "run", lambda *args, **kwargs: completed
+    )
+
+    result = find_devices.run_find_devices_cmd(argparse.Namespace(json=False))
+
+    output = capsys.readouterr().out
+    assert result == 0
+    assert "Found 1 RTL-SDR device(s)" in output
+    assert "Use in readsb config" not in output
+    assert find_devices._parse_devices(completed.stderr) == [
+        {"index": "0", "name": "Generic, RTL2832U, SN:"}
+    ]
+
+
 def test_find_devices_prints_json(monkeypatch, capsys) -> None:
     completed = subprocess.CompletedProcess(
         args=["rtl_test", "-t"],
