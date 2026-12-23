@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- `neo-rx aprs follow` shows the end of the APRS log and then each new line as it is written, like `tail -f`, so a listener running as a service can be watched. It follows the log across weekly rotation; `-n` sets the lines to start with and `--frames` shows only decoded frames.
+
 ## [0.6.1] - 2026-12-22
 
 ### Changed

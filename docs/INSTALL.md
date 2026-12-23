@@ -194,7 +194,8 @@ no `summary` command.
 ```bash
 systemctl --user status neo-rx-aprs     # is it running?
 ~/.local/share/neo-rx/.venv/bin/neo-rx aprs summary  # stations heard (APRS only)
-tail -f ~/.local/share/neo-rx/logs/aprs/neo-rx.log  # watch the log
+~/.local/share/neo-rx/.venv/bin/neo-rx aprs follow  # watch the log (APRS only); add --frames for packets only
+tail -f ~/.local/share/neo-rx/logs/aprs/neo-rx.log  # the same for any mode
 journalctl --user -u neo-rx-aprs        # service messages, including startup errors
 systemctl --user restart neo-rx-aprs    # apply configuration changes or updates
 systemctl --user stop neo-rx-aprs       # stop until the next start
