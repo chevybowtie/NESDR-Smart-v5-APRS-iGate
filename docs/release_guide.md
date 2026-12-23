@@ -138,9 +138,8 @@ git pull origin master
 make release VERSION=0.2.9 SKIP=1 UPLOAD=1
 ```
 
-Or use CI-based publishing (preferred for security):
-- Configure GitHub Actions with `PYPI_API_TOKEN` secret
-- Workflow triggers on pushed tags matching `neo-*-v*`
+Publishing from CI is not set up: no workflow runs on pushed tags, so pushing
+the release tags uploads nothing. See "Publishing from CI (not set up)" below.
 
 ---
 
@@ -471,17 +470,19 @@ tag name such as `master-latest-test`, then delete that release and tag. The
 workflow refuses to publish `master-latest` from any branch but `master`. A
 manual run is only possible once the workflow file is on `master`.
 
-For automated releases via GitHub Actions:
+### Publishing from CI (not set up)
 
-1. Store `PYPI_API_TOKEN` as GitHub repository secret
-2. Configure workflow to trigger on tag push: `neo-*-v*`
-3. Workflow should:
-   - Checkout code at tag
-   - Build all packages
-   - Run smoke tests
-   - Upload to PyPI using `PYPI_API_TOKEN`
+This repository has no workflow that publishes to PyPI. The only workflows are
+`ci.yml` (tests and checks) and `generate-archive.yml` (the `master-latest`
+release above). Neither runs on tags. If you want automated releases, a
+workflow could:
 
-This is preferred over manual upload for security (no local credential exposure).
+1. Trigger on pushed tags matching `neo-*-v*`.
+2. Check out the code at the tag, build all packages and run the smoke tests.
+3. Upload to PyPI using a `PYPI_API_TOKEN` stored as a repository secret.
+
+That would avoid keeping PyPI credentials on a local machine. Until then,
+upload with `make release VERSION=X.Y.Z SKIP=1 UPLOAD=1` as in step 8.
 
 ---
 
