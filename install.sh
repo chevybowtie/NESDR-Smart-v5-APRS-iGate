@@ -39,11 +39,12 @@ ADSB=0         # 1 if --adsb or --adsb-device asked for ADS-B reception
 ADSB_DEVICE="" # the --adsb-device value
 ADSB_SDR=""    # the SDR readsb will be told to open, if one was chosen
 ADSB_RESULT="" # "ready" or "incomplete" once ADS-B setup has been attempted
+ARCHIVE=""     # the --archive value: a file or URL to install instead of the release
 
 usage() {
   cat <<EOF
 Usage: install.sh [--dry-run] [--yes] [--adsb] [--adsb-device SERIAL]
-                  [--target-dir PATH]
+                  [--target-dir PATH] [--archive FILE|URL]
 
 Options:
   --dry-run          Show what would be done without changing anything.
@@ -55,6 +56,13 @@ Options:
                      RTL-SDR for ADS-B (serial number or index). Implies --adsb.
   --target-dir PATH  Directory to install into
                      (default: ~/.local/share/neo-rx).
+  --archive FILE|URL
+                     Install this .tar.gz of the project (a file, or an http or
+                     https URL) instead of the current release. Use it only to
+                     install a version other than the current release, such as
+                     an older one; it is never needed otherwise. It must be an
+                     archive you trust, and if it cannot be read nothing is
+                     installed (there is no fallback to the current release).
 
 When piping from curl, pass options after "bash -s --".
 EOF
@@ -135,6 +143,14 @@ parse_args() {
         ADSB_DEVICE=$2
         shift
         ;;
+      --archive)
+        if [ "$#" -lt 2 ] || [ -z "$2" ] || [[ $2 == --* ]]; then
+          echo "--archive needs a file or URL" >&2
+          exit 2
+        fi
+        ARCHIVE=$2
+        shift
+        ;;
       --target-dir)
         if [ "$#" -lt 2 ] || [ -z "$2" ] || [[ $2 == --* ]]; then
           echo "--target-dir needs a path" >&2
@@ -161,6 +177,18 @@ parse_args() {
 is_neo_rx_source() {
   [ -d "$1/src/neo_core" ] ||
     grep -qs '^name *= *"neo-rx"' "$1/pyproject.toml"
+}
+
+# True if the --archive value is a web address rather than a file.
+archive_is_url() { [[ $ARCHIVE == http://* || $ARCHIVE == https://* ]]; }
+
+# Stop before changing anything if --archive names a file that is not there.
+check_archive() {
+  [ -n "$ARCHIVE" ] || return 0
+  if ! archive_is_url && [ ! -f "$ARCHIVE" ]; then
+    echo "--archive: no such file: $ARCHIVE" >&2
+    exit 2
+  fi
 }
 
 # Make the target absolute, and refuse one holding files we did not create.
@@ -239,15 +267,28 @@ offer_radio_tools() {
 # Download and unpack the archive, leaving the project root in SOURCE_ROOT.
 fetch_source() {
   if [ "$DRY_RUN" -eq 1 ]; then
-    run curl -fL -o '<temporary file>' "$RELEASE_ASSET_URL"
-    info "(falling back to $BRANCH_ARCHIVE_URL)"
+    if [ -z "$ARCHIVE" ]; then
+      run curl -fL -o '<temporary file>' "$RELEASE_ASSET_URL"
+      info "(falling back to $BRANCH_ARCHIVE_URL)"
+    elif archive_is_url; then
+      run curl -fL -o '<temporary file>' "$ARCHIVE"
+    else
+      run cp "$ARCHIVE" '<temporary file>'
+    fi
     SOURCE_ROOT='<extracted archive>'
     return 0
   fi
   WORK_DIR=$(mktemp -d)
   trap 'rm -rf "$WORK_DIR"' EXIT
   local archive=$WORK_DIR/archive.tar.gz unpacked=$WORK_DIR/unpacked candidate
-  if ! run curl -fL -o "$archive" "$RELEASE_ASSET_URL"; then
+  if [ -n "$ARCHIVE" ]; then
+    info "Installing from $ARCHIVE, not the current release."
+    if archive_is_url; then
+      run curl -fL -o "$archive" "$ARCHIVE" || die "could not download $ARCHIVE"
+    else
+      run cp "$ARCHIVE" "$archive" || die "could not read $ARCHIVE"
+    fi
+  elif ! run curl -fL -o "$archive" "$RELEASE_ASSET_URL"; then
     warn "Release asset not available; using the branch archive."
     run curl -fL -o "$archive" "$BRANCH_ARCHIVE_URL" ||
       die "could not download Neo-RX"
@@ -573,6 +614,7 @@ EOF
 
 main() {
   parse_args "$@"
+  check_archive
   check_target
   info "Installing Neo-RX into: $TARGET_DIR"
   install_required_packages

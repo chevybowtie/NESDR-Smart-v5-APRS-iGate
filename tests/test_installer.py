@@ -446,6 +446,86 @@ def test_falls_back_to_the_branch_archive(box: Sandbox) -> None:
     assert downloads[1].endswith("/archive/refs/heads/master.tar.gz")
 
 
+# -- Installing an archive other than the current release ------------------------------
+
+
+def _older_archive(box: Sandbox) -> Path:
+    """Return an archive that differs from the current release by one file."""
+    box.make_archive(extra="OLDER")
+    older = box.root / "older.tar.gz"
+    shutil.copy(box.archive, older)
+    box.make_archive()
+    return older
+
+
+def test_archive_file_is_installed_instead_of_the_release(box: Sandbox) -> None:
+    older = _older_archive(box)
+    target = box.root / "t"
+
+    result = box.run(INSTALL, "--target-dir", str(target), "--archive", str(older))
+
+    assert result.code == 0, result.output
+    assert (target / "extracted" / "OLDER").exists()
+    assert not any(c.startswith("curl") for c in box.calls)
+    assert "not the current release" in result.output
+
+
+def test_archive_url_is_downloaded_instead_of_the_release(box: Sandbox) -> None:
+    box.make_archive(extra="OLDER")
+    target = box.root / "t"
+    url = "https://example.invalid/neo-rx-0.5.0.tar.gz"
+
+    result = box.run(INSTALL, "--target-dir", str(target), "--archive", url)
+
+    assert result.code == 0, result.output
+    assert (target / "extracted" / "OLDER").exists()
+    downloads = [c for c in box.calls if c.startswith("curl")]
+    assert len(downloads) == 1 and downloads[0].endswith(url)
+
+
+def test_failed_archive_download_does_not_install_the_release(box: Sandbox) -> None:
+    box.flag("no-release")
+    target = box.root / "t"
+    url = "https://example.invalid/releases/download/v0.5.0/neo-rx.tar.gz"
+
+    result = box.run(INSTALL, "--target-dir", str(target), "--archive", url)
+
+    assert result.code == 1
+    assert "could not download" in result.output
+    assert len([c for c in box.calls if c.startswith("curl")]) == 1
+    assert not target.exists()
+
+
+def test_archive_that_is_not_neo_rx_installs_nothing(box: Sandbox) -> None:
+    other = box.root / "other.tar.gz"
+    with tarfile.open(other, "w:gz") as archive:
+        archive.add(box.log, arcname="README")
+    target = box.root / "t"
+
+    result = box.run(INSTALL, "--target-dir", str(target), "--archive", str(other))
+
+    assert result.code == 1
+    assert "does not contain Neo-RX" in result.output
+    assert not target.exists()
+
+
+@pytest.mark.parametrize("kind", ["file", "url"])
+def test_archive_dry_run_changes_nothing(box: Sandbox, kind: str) -> None:
+    source = str(_older_archive(box)) if kind == "file" else "https://x.invalid/a.tgz"
+    target = box.root / "dry"
+
+    result = box.run(
+        INSTALL, "--dry-run", "--target-dir", str(target), "--archive", source
+    )
+
+    assert result.code == 0, result.output
+    assert not target.exists()
+    assert list(box.tmp.iterdir()) == []
+    assert not any(c.startswith(("curl", "sudo", "venv-python")) for c in box.calls)
+    assert source in result.output
+    assert "repo-master" not in result.output
+
+
 def test_unrecognised_archive_installs_nothing(box: Sandbox) -> None:
     with tarfile.open(box.archive, "w:gz") as archive:
         archive.add(box.log, arcname="README")
@@ -496,6 +576,10 @@ def test_refuses_to_overwrite_unrelated_files(box: Sandbox, existing: str) -> No
         (["--target-dir"], "--target-dir needs a path"),
         (["--target-dir", "--yes"], "--target-dir needs a path"),
         (["--target-dir", ""], "--target-dir needs a path"),
+        (["--archive"], "--archive needs a file or URL"),
+        (["--archive", "--yes"], "--archive needs a file or URL"),
+        (["--archive", ""], "--archive needs a file or URL"),
+        (["--archive", "/no/such/file.tar.gz"], "--archive: no such file"),
         (["--bogus"], "Unknown argument: --bogus"),
     ],
 )
@@ -512,6 +596,7 @@ def test_help(box: Sandbox) -> None:
 
     assert result.code == 0
     assert "Usage: install.sh" in result.output
+    assert "--archive FILE|URL" in result.output
     assert box.calls == []
 
 

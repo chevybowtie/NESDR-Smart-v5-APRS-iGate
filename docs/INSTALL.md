@@ -24,6 +24,7 @@ Options (when piping, put them after `bash -s --`, for example
 - `--adsb` — set up ADS-B reception: the `readsb` decoder and the `tar1090` map.
 - `--adsb-device SERIAL` — the RTL-SDR for ADS-B (serial number or index); implies `--adsb`.
 - `--target-dir PATH` — where to install (default: `~/.local/share/neo-rx`).
+- `--archive FILE|URL` — install this `.tar.gz` of the project instead of the current release. For installing another version only; see [Installing an earlier version](#installing-an-earlier-version).
 
 ## What the installer does
 
@@ -109,6 +110,32 @@ defaults for any that are missing. To be asked about new questions, run
 
 The ADS-B decoder and map are not touched unless you run the installer with
 `--adsb`.
+
+### Installing an earlier version
+
+The installer installs the current release build. To install another version,
+such as an earlier one to go back to, give it that version's source with
+`--archive`. It takes a `.tar.gz` file or an `http`/`https` address. GitHub
+serves one for any commit or tag:
+`https://github.com/chevybowtie/NESDR-Smart-v5-APRS-iGate/archive/<commit-or-tag>.tar.gz`.
+You can also make a file from a clone with `git archive -o old.tar.gz <commit>`.
+
+```bash
+systemctl --user stop neo-rx-aprs
+curl -fsSL https://raw.githubusercontent.com/chevybowtie/NESDR-Smart-v5-APRS-iGate/HEAD/install.sh \
+  | bash -s -- --archive https://github.com/chevybowtie/NESDR-Smart-v5-APRS-iGate/archive/<commit-or-tag>.tar.gz
+systemctl --user start neo-rx-aprs
+```
+
+Use `--archive` only for a version other than the current release; for the
+current one, run the installer without it. Only use an archive you trust. If the
+archive cannot be read, nothing is installed; the installer does not fall back
+to the current release. Everything else is as for an upgrade, and your
+configuration is kept.
+
+A configuration written by a much newer version may hold settings that an older
+version does not know. The next run of the installer without `--archive` brings
+you back to the current release.
 
 ## Uninstalling
 

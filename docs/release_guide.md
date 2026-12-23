@@ -116,6 +116,8 @@ git push origin release/0.2.9
 git push origin --tags
 ```
 
+Push the tags: `install.sh --archive` uses them (`https://github.com/chevybowtie/NESDR-Smart-v5-APRS-iGate/archive/refs/tags/neo-rx-v<version>.tar.gz`) to install, or go back to, a specific version. See "Installing an earlier version" in `docs/INSTALL.md`.
+
 ### 7. Create pull request on GitHub
 
 1. Navigate to https://github.com/chevybowtie/NESDR-Smart-v5-APRS-iGate
