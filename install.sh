@@ -61,8 +61,9 @@ Options:
                      https URL) instead of the current release. Use it only to
                      install a version other than the current release, such as
                      an older one; it is never needed otherwise. It must be an
-                     archive you trust, and if it cannot be read nothing is
-                     installed (there is no fallback to the current release).
+                     archive you trust. If it cannot be read, Neo-RX is not
+                     installed or changed; there is no fallback to the current
+                     release.
 
 When piping from curl, pass options after "bash -s --".
 EOF
@@ -273,7 +274,7 @@ fetch_source() {
     elif archive_is_url; then
       run curl -fL -o '<temporary file>' "$ARCHIVE"
     else
-      run cp "$ARCHIVE" '<temporary file>'
+      run cp -- "$ARCHIVE" '<temporary file>'
     fi
     SOURCE_ROOT='<extracted archive>'
     return 0
@@ -286,7 +287,7 @@ fetch_source() {
     if archive_is_url; then
       run curl -fL -o "$archive" "$ARCHIVE" || die "could not download $ARCHIVE"
     else
-      run cp "$ARCHIVE" "$archive" || die "could not read $ARCHIVE"
+      run cp -- "$ARCHIVE" "$archive" || die "could not read $ARCHIVE"
     fi
   elif ! run curl -fL -o "$archive" "$RELEASE_ASSET_URL"; then
     warn "Release asset not available; using the branch archive."

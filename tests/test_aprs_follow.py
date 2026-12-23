@@ -258,3 +258,75 @@ def test_the_defaults_show_twenty_lines_and_everything() -> None:
     args = cli.build_parser().parse_args(["aprs", "follow"])
 
     assert (args.lines, args.frames) == (20, False)
+
+
+# -- Closed pipes and a log that has nothing in it ------------------------------------
+
+
+def test_a_closed_pipe_ends_the_command_quietly(tmp_path: Path) -> None:
+    """``neo-rx aprs follow | head`` must not end in a traceback."""
+    import os
+    import subprocess
+    import sys
+    import time
+
+    log = tmp_path / "logs" / "aprs" / "neo-rx.log"
+    log.parent.mkdir(parents=True)
+    log.write_text(_frame(1), encoding="utf-8")
+    src = Path(__file__).resolve().parent.parent / "src"
+    env = {**os.environ, "NEO_RX_DATA_DIR": str(tmp_path), "PYTHONPATH": str(src)}
+    code = "import sys; from neo_core import cli; sys.exit(cli.main(['aprs','follow']))"
+    process = subprocess.Popen(
+        [sys.executable, "-c", code],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=env,
+        text=True,
+    )
+    try:
+        assert process.stdout is not None and process.stderr is not None
+        assert process.stdout.readline() == _frame(1)
+        process.stdout.close()  # like ``head`` exiting
+        deadline = time.monotonic() + 15
+        number = 2
+        while process.poll() is None and time.monotonic() < deadline:
+            _append(log, _frame(number))()  # writing to the closed pipe fails
+            number += 1
+            time.sleep(0.2)
+        assert process.returncode == 0
+        assert "Traceback" not in process.stderr.read()
+    finally:
+        process.kill()
+        process.wait()
+        if process.stderr is not None:
+            process.stderr.close()
+
+
+def test_a_broken_pipe_is_not_an_error(monkeypatch) -> None:
+    def broken(*_args, **_kwargs) -> None:
+        raise BrokenPipeError
+
+    monkeypatch.setattr(follow, "follow_log", broken)
+
+    status = follow.run_follow(cli.build_parser().parse_args(["aprs", "follow"]))
+
+    assert status == 0
+
+
+@pytest.mark.parametrize(
+    ("content", "says_empty"), [("", True), (_frame(1), False), (None, False)]
+)
+def test_an_empty_log_says_what_is_being_waited_for(
+    tmp_path: Path, monkeypatch, capsys, content: str | None, says_empty: bool
+) -> None:
+    monkeypatch.setenv("NEO_RX_DATA_DIR", str(tmp_path))
+    log = tmp_path / "logs" / "aprs" / "neo-rx.log"
+    log.parent.mkdir(parents=True)
+    if content is not None:
+        log.write_text(content, encoding="utf-8")
+    monkeypatch.setattr(follow, "follow_log", lambda *_a, **_k: None)
+
+    follow.run_follow(cli.build_parser().parse_args(["aprs", "follow"]))
+
+    notice = capsys.readouterr().err
+    assert ("is empty; waiting" in notice) is says_empty

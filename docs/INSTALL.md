@@ -129,8 +129,9 @@ systemctl --user start neo-rx-aprs
 
 Use `--archive` only for a version other than the current release; for the
 current one, run the installer without it. Only use an archive you trust. If the
-archive cannot be read, nothing is installed; the installer does not fall back
-to the current release. Everything else is as for an upgrade, and your
+archive cannot be read, the installer stops without installing or changing
+Neo-RX (radio tools that it offered to install first may already be in place);
+it does not fall back to the current release. Everything else is as for an upgrade, and your
 configuration is kept.
 
 A configuration written by a much newer version may hold settings that an older

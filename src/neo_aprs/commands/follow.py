@@ -142,6 +142,16 @@ def _check_rotation(
 def run_follow(args: Namespace) -> int:
     """Follow the APRS log until interrupted."""
     log_path = config_module.get_logs_dir("aprs") / "neo-rx.log"
+    # Setting up logging creates an empty log, so say what is being waited for.
+    try:
+        if log_path.stat().st_size == 0:
+            print(
+                f"{log_path} is empty; waiting for the listener to write to it ...",
+                file=sys.stderr,
+                flush=True,
+            )
+    except OSError:
+        pass  # follow_log says that it is waiting for the file
     try:
         follow_log(
             log_path,
@@ -151,4 +161,11 @@ def run_follow(args: Namespace) -> int:
         )
     except KeyboardInterrupt:
         print()
+    except BrokenPipeError:
+        # The reader of our output (such as ``head``) has gone. Point stdout at
+        # /dev/null so that closing it at exit does not fail again.
+        try:
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        except (OSError, ValueError):
+            pass
     return 0

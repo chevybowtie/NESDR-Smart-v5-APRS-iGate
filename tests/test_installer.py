@@ -496,6 +496,17 @@ def test_failed_archive_download_does_not_install_the_release(box: Sandbox) -> N
     assert not target.exists()
 
 
+def test_archive_file_named_like_an_option_is_still_read(box: Sandbox) -> None:
+    older = _older_archive(box)
+    shutil.copy(older, box.root / "-v")
+    target = box.root / "t"
+
+    result = box.run(INSTALL, "--target-dir", str(target), "--archive", "-v")
+
+    assert result.code == 0, result.output
+    assert (target / "extracted" / "OLDER").exists()
+
+
 def test_archive_that_is_not_neo_rx_installs_nothing(box: Sandbox) -> None:
     other = box.root / "other.tar.gz"
     with tarfile.open(other, "w:gz") as archive:
