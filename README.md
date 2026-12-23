@@ -14,7 +14,7 @@ Features:
 ## Prerequisites
 
 - Linux host with Python 3.11 or newer
-- NESDR Smart v5 (or compatible RTL-SDR)
+- NESDR Smart v5 (or compatible RTL-SDR); see [docs/hardware.md](docs/hardware.md) for the radios known to work
 - Direwolf packet modem installed and on `PATH`
   - `rtl_fm`, `rtl_test`, and `direwolf` binaries must be callable
 
