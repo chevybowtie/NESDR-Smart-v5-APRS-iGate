@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- `find-devices`, `adsb diagnostics`, `adsb setup` and `aprs setup` no longer crash when `rtl_test` or another tool prints text that is not valid UTF-8, as a dongle with a damaged EEPROM does.
+
 ## [0.6.0] - 2026-12-22
 
 WSPR mode is experimental in this release: it does not currently work end to end (see `docs/wspr.md`).

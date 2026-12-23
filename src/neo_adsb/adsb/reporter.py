@@ -74,6 +74,7 @@ class AdsbExchangeReporter:
                 ["systemctl", "is-active", "adsbexchange-feed"],
                 capture_output=True,
                 text=True,
+                errors="replace",
                 timeout=5,
             )
             status.feed_service_active = result.returncode == 0
@@ -86,6 +87,7 @@ class AdsbExchangeReporter:
                 ["systemctl", "is-active", "adsbexchange-mlat"],
                 capture_output=True,
                 text=True,
+                errors="replace",
                 timeout=5,
             )
             status.mlat_service_active = result.returncode == 0

@@ -38,7 +38,11 @@ def _capture_fn(band_hz: int, dur: int):
     cmd = [wsprd_path]
     try:
         proc = subprocess.Popen(
-            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            errors="replace",
         )
     except Exception:
         LOG.exception("Failed to start wsprd for band %s", band_hz)

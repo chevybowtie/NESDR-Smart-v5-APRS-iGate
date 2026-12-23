@@ -149,6 +149,7 @@ def check_dump1090_running() -> DiagnosticResult:
                 ["systemctl", "is-active", service],
                 capture_output=True,
                 text=True,
+                errors="replace",
                 timeout=5,
             )
             if result.returncode == 0:
@@ -173,6 +174,7 @@ def check_dump1090_running() -> DiagnosticResult:
             ["systemctl", "show", "readsb", "-p", "Result", "-p", "UnitFileState"],
             capture_output=True,
             text=True,
+            errors="replace",
             timeout=5,
         )
         if "Result=failure" in result.stdout or "Result=exit-code" in result.stdout:
@@ -295,6 +297,7 @@ def check_rtl_sdr(device: str | None = None) -> DiagnosticResult:
             ["rtl_test", *selection, "-t"],
             capture_output=True,
             text=True,
+            errors="replace",
             timeout=5,
         )
     except subprocess.TimeoutExpired:
@@ -387,6 +390,7 @@ def _check_lsusb_for_rtl() -> str | None:
             ["lsusb"],
             capture_output=True,
             text=True,
+            errors="replace",
             timeout=5,
         )
         output = result.stdout
@@ -453,6 +457,7 @@ def check_adsbexchange_services() -> DiagnosticResult:
                 ["systemctl", "is-active", service],
                 capture_output=True,
                 text=True,
+                errors="replace",
                 timeout=5,
             )
             services[service] = result.returncode == 0
@@ -513,7 +518,11 @@ def _readsb_supports_rtlsdr() -> bool | None:
         return None
     try:
         result = subprocess.run(
-            [readsb, "--help"], capture_output=True, text=True, timeout=10
+            [readsb, "--help"],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=10,
         )
     except (OSError, subprocess.SubprocessError):
         return None

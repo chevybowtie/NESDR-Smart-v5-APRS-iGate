@@ -70,6 +70,7 @@ def run_find_devices_cmd(args: Namespace) -> int:
             ["rtl_test", "-t"],
             capture_output=True,
             text=True,
+            errors="replace",
             timeout=10,
         )
     except subprocess.TimeoutExpired:
