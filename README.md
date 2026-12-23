@@ -48,7 +48,7 @@ It asks before installing any system packages with `sudo`, and offers to set up
 `| bash -s -- --dry-run` (preview the steps) or `| bash -s -- --target-dir PATH`
 (install somewhere other than `~/.local/share/neo-rx`). To uninstall, run
 `bash ~/.local/share/neo-rx/extracted/uninstall.sh`; your data and configuration
-are kept unless you agree to delete them. See [docs/INSTALL.md](docs/INSTALL.md)
+are kept unless you agree to delete them. To upgrade, stop any service, run the installer again, then start the service (see [Upgrading](docs/INSTALL.md#upgrading)). See [docs/INSTALL.md](docs/INSTALL.md)
 for the full walkthrough, including the systemd unit templates and manual apt
 packages.
 

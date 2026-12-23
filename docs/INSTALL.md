@@ -59,6 +59,57 @@ sudo apt install -y python3 python3-venv curl tar
 sudo apt install -y rtl-sdr direwolf   # radio tools
 ```
 
+## Upgrading
+
+Run the installer again. It replaces the program and keeps your configuration,
+logs, recorded data and service files, so you do not need to uninstall first.
+
+1. **Read the upgrade notes.** If you are skipping versions, read the
+   "Upgrade notes" under each version in [CHANGELOG.md](../CHANGELOG.md) between
+   yours (`neo-rx --version`) and the new one. Some releases remove options or
+   settings that an older script or service file may still use.
+2. **Stop the service**, if you run one. The installer replaces the source
+   folder that a running program was started from, and it does not stop or
+   restart services:
+
+   ```bash
+   systemctl --user stop neo-rx-aprs
+   ```
+
+   If you run `neo-rx` in a terminal instead, quit it with `q`.
+3. **Run the installer** as when installing:
+
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/chevybowtie/NESDR-Smart-v5-APRS-iGate/HEAD/install.sh | bash
+   ```
+
+   Add `-s -- --yes` after `bash` when there is no terminal to answer its
+   questions. Packages that are already installed are left alone. In testing, an
+   upgrade of an existing installation took about a minute.
+4. **Start the service and check it:**
+
+   ```bash
+   systemctl --user start neo-rx-aprs
+   ~/.local/share/neo-rx/.venv/bin/neo-rx --version
+   tail -f ~/.local/share/neo-rx/logs/aprs/neo-rx.log
+   ```
+
+   Within a minute or two the log should show the new version, `Connected to
+   APRS-IS`, a position beacon and decoded frames, with no warnings. From 0.7.0,
+   `neo-rx aprs follow` shows the same.
+
+What is kept: `~/.config/neo-rx` (including `config.toml`, the passcode and the
+saved SDR), the logs and data under `~/.local/share/neo-rx`, and your
+`systemd` unit. What is replaced: `extracted` (the source) and the packages in
+`.venv`.
+
+New settings are not added to an existing `config.toml`; the program uses its
+defaults for any that are missing. To be asked about new questions, run
+`neo-rx aprs setup` again. Press Enter at each prompt to keep your answers.
+
+The ADS-B decoder and map are not touched unless you run the installer with
+`--adsb`.
+
 ## Uninstalling
 
 ```bash
