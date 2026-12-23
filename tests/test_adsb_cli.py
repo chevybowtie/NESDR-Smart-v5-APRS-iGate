@@ -24,7 +24,7 @@ class TestAdsbCli:
         args = parser.parse_args(["adsb", "listen"])
         assert args.mode == "adsb"
         assert args.verb == "listen"
-        assert args.json_path == "/run/dump1090-fa/aircraft.json"
+        assert args.json_path is None
         assert args.poll_interval == 1.0
 
     def test_adsb_listen_custom_json_path(self):
@@ -98,8 +98,6 @@ class TestAdsbCli:
             [
                 "adsb",
                 "listen",
-                "--device-id",
-                "12345",
                 "--instance-id",
                 "adsb-1",
                 "--config",
@@ -110,7 +108,6 @@ class TestAdsbCli:
                 "debug",
             ]
         )
-        assert args.device_id == "12345"
         assert args.instance_id == "adsb-1"
         assert args.config == "/custom/config.toml"
         assert args.data_dir == "/custom/data"

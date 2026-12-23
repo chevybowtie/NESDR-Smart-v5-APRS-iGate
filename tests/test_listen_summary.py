@@ -4,6 +4,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from neo_aprs.commands.listen import _summarize_recent_activity
+from neo_core import cli
+from neo_core import config as config_module
 
 
 def test_summarize_recent_activity_filters_recent(tmp_path) -> None:
@@ -96,3 +98,41 @@ def test_summarize_recent_activity_truncates_rows(tmp_path) -> None:
     summary = _summarize_recent_activity(log_path, window=timedelta(hours=24), now=now)
 
     assert "plus 5 more" in summary
+
+
+def test_summary_includes_recently_rotated_logs(tmp_path) -> None:
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+
+    def frame(station: str, age: timedelta) -> str:
+        stamp = (now - age).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return f"{stamp} [000001] port=0 {station}>APRS:>x\n"
+
+    log_path = tmp_path / "neo-rx.log"
+    log_path.write_text(frame("W1AW", timedelta(minutes=1)), encoding="utf-8")
+    rotated = tmp_path / "neo-rx.log.2026-01-05"
+    rotated.write_text(
+        frame("W1AW", timedelta(hours=2))
+        + frame("K1ABC", timedelta(hours=3))
+        + frame("N1OLD", timedelta(hours=30)),
+        encoding="utf-8",
+    )
+
+    summary = _summarize_recent_activity(log_path, now=now)
+
+    assert "Unique stations: 2 | Frames: 3" in summary
+    assert "N1OLD" not in summary
+
+
+def test_summary_command_reads_the_log_without_uptime(capsys) -> None:
+    logs = config_module.get_logs_dir("aprs")
+    logs.mkdir(parents=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    (logs / "neo-rx.log").write_text(
+        f"{stamp} [000001] port=0 W1AW>APRS:>x\n", encoding="utf-8"
+    )
+
+    assert cli.main(["aprs", "summary"]) == 0
+
+    output = capsys.readouterr().out
+    assert "Unique stations: 1 | Frames: 1" in output
+    assert "uptime" not in output

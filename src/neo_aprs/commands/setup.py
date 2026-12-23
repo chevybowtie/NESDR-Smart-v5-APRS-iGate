@@ -8,15 +8,19 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 from argparse import Namespace
 from collections import deque
+from dataclasses import replace
 from getpass import getpass
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable, cast
 
+from neo_aprs.aprs.direwolf_config import write_modem_only_config
 from neo_core import config as config_module
 from neo_core.config import StationConfig
 from neo_core.diagnostics_helpers import probe_tcp_endpoint
+from neo_core.radio.device import choose_device, save_chosen_device
 
 CALLSIGN_PATTERN = re.compile(r"^[A-Z0-9]{1,6}-[0-9]{1,2}$")
 
@@ -28,33 +32,45 @@ logger.addHandler(logging.NullHandler())
 def run_setup(args: Namespace) -> int:
     """Run the onboarding workflow."""
     config_path = config_module.resolve_config_path(args.config)
+    dry_run = bool(args.dry_run)
 
-    if args.reset and config_path.exists():
+    if args.reset and dry_run:
+        logger.info("Dry run: existing configuration at %s is kept", config_path)
+    elif args.reset and config_path.exists():
         try:
             existing_config = config_module.load_config(config_path)
         except Exception:  # pragma: no cover - best effort cleanup
             existing_config = None
         if existing_config and existing_config.passcode_in_keyring:
             config_module.delete_passcode_from_keyring(existing_config.callsign)
+        _warn_about_saved_devices(config_path)
         config_path.unlink()
         logger.info("Removed existing configuration at %s", config_path)
 
+    device = getattr(args, "device_id", None)
+    if device is not None and dry_run:
+        logger.info("Dry run: RTL-SDR %r is not saved", device)
+
     if args.non_interactive:
-        return _run_non_interactive(config_path)
+        status = _run_non_interactive(config_path)
+        if status == 0 and device is not None and not dry_run:
+            return 0 if save_chosen_device("aprs", device, config_path) else 1
+        return status
 
     try:
-        existing = _load_existing(config_path)
+        # A reset starts from scratch, including when a dry run left the file.
+        existing = None if args.reset else _load_existing(config_path)
     except ValueError as exc:
         logger.warning("Existing configuration invalid (%s); starting fresh", exc)
         existing = None
 
     try:
-        new_config = _interactive_prompt(existing)
+        new_config = _interactive_prompt(existing, update_keyring=not dry_run)
     except KeyboardInterrupt:
         logger.info("Setup cancelled by user")
         return 1
 
-    if args.dry_run:
+    if dry_run:
         logger.info("Dry run: configuration not written")
         logger.info("%s", config_module.config_summary(new_config))
         return 0
@@ -62,9 +78,35 @@ def run_setup(args: Namespace) -> int:
     saved_path = config_module.save_config(new_config, path=config_path)
     logger.info("Configuration saved to %s", saved_path)
     logger.info("%s", config_module.config_summary(new_config))
+    if device is not None and not save_chosen_device("aprs", device, saved_path):
+        return 1
     _maybe_render_direwolf_config(new_config, saved_path.parent)
-    _offer_hardware_validation(new_config)
+    _offer_hardware_validation(new_config, _device_to_check(device, saved_path))
     return 0
+
+
+def _warn_about_saved_devices(config_path: Path) -> None:
+    """Say which saved RTL-SDR choices removing the file will discard."""
+    try:
+        devices = config_module.load_devices(config_path)
+    except ValueError:
+        return
+    if devices:
+        listing = ", ".join(f"{mode}={value}" for mode, value in devices.items())
+        logger.warning(
+            "Reset also removes the saved RTL-SDR choices (%s); save them again "
+            "with `setup --device-id`",
+            listing,
+        )
+
+
+def _device_to_check(requested: str | None, config_path: Path) -> str | None:
+    """Return the RTL-SDR for the hardware check: named, saved, or the first."""
+    try:
+        return choose_device("aprs", requested, config_path).device
+    except ValueError as exc:
+        logger.warning("Cannot read the saved RTL-SDR: %s", exc)
+        return None
 
 
 def _run_non_interactive(config_path: Path) -> int:
@@ -93,7 +135,44 @@ def _load_existing(config_path: Path) -> StationConfig | None:
         return None
 
 
-def _interactive_prompt(existing: StationConfig | None) -> StationConfig:
+def _ask_keyring(
+    existing: StationConfig | None,
+    callsign: str,
+    passcode: str,
+    update_keyring: bool,
+) -> bool:
+    """Ask whether to keep the passcode in the system keyring; return the answer."""
+    use_keyring = bool(getattr(existing, "passcode_in_keyring", False))
+    if config_module.keyring_supported():
+        if not _prompt_yes_no(
+            "Store APRS-IS passcode in system keyring?",
+            default=use_keyring,
+        ):
+            if use_keyring and update_keyring:
+                config_module.delete_passcode_from_keyring(callsign)
+            return False
+        try:
+            if update_keyring:
+                config_module.store_passcode_in_keyring(callsign, passcode)
+        except ValueError as exc:
+            logger.warning("Keyring unavailable: %s", exc)
+            return False
+        return True
+    if use_keyring:
+        logger.warning(
+            "Existing configuration referenced keyring-stored passcode, but keyring backend is unavailable. Keeping passcode in config file."
+        )
+    return False
+
+
+def _interactive_prompt(
+    existing: StationConfig | None, *, update_keyring: bool = True
+) -> StationConfig:
+    """Ask for station settings and return the resulting configuration.
+
+    Settings that are not asked about keep their values from ``existing``.
+    With ``update_keyring`` false the system keyring is left untouched.
+    """
     prompt = _Prompt(existing)
 
     callsign = prompt.string(
@@ -106,28 +185,7 @@ def _interactive_prompt(existing: StationConfig | None) -> StationConfig:
         "APRS-IS passcode",
         default=_default(existing, "passcode"),
     )
-    use_keyring = bool(getattr(existing, "passcode_in_keyring", False))
-    if config_module.keyring_supported():
-        store_choice = _prompt_yes_no(
-            "Store APRS-IS passcode in system keyring?",
-            default=use_keyring,
-        )
-        if store_choice:
-            try:
-                config_module.store_passcode_in_keyring(callsign, passcode)
-                use_keyring = True
-            except ValueError as exc:
-                logger.warning("Keyring unavailable: %s", exc)
-                use_keyring = False
-        else:
-            if use_keyring:
-                config_module.delete_passcode_from_keyring(callsign)
-            use_keyring = False
-    elif use_keyring:
-        logger.warning(
-            "Existing configuration referenced keyring-stored passcode, but keyring backend is unavailable. Keeping passcode in config file."
-        )
-        use_keyring = False
+    use_keyring = _ask_keyring(existing, callsign, passcode, update_keyring)
 
     aprs_server = prompt.string(
         "APRS-IS server",
@@ -163,40 +221,9 @@ def _interactive_prompt(existing: StationConfig | None) -> StationConfig:
         maximum=65535,
     )
 
-    # Only prompt for WSPR details when an existing config already enabled WSPR.
-    # This keeps the interactive flow compact for new users and preserves test
-    # expectations which don't provide answers for WSPR prompts.
-    if config_module.keyring_supported() or (
-        existing is not None
-        and bool(_default(existing, "wspr_enabled", fallback=False))
-    ):
-        wspr_grid = prompt.optional_string(
-            "WSPR reporter grid (Maidenhead, e.g. EM12ab)",
-            default=_default(existing, "wspr_grid"),
-        )
-        wspr_power_dbm = prompt.integer(
-            "Reported WSPR transmit power (dBm)",
-            default=_default(existing, "wspr_power_dbm", fallback=37),
-        )
-        wspr_uploader_enabled = _prompt_yes_no(
-            "Enable WSPR uploader queue (collect spots for later upload)?",
-            default=bool(_default(existing, "wspr_uploader_enabled", fallback=False)),
-        )
-    else:
-        _wspr_grid_def = _default(existing, "wspr_grid")
-        wspr_grid = None if _wspr_grid_def is None else str(_wspr_grid_def)
-
-        _wspr_power_def = _default(existing, "wspr_power_dbm", fallback=37)
-        try:
-            wspr_power_dbm = int(_wspr_power_def)  # type: ignore[arg-type]
-        except Exception:
-            wspr_power_dbm = 37
-
-        wspr_uploader_enabled = bool(
-            _default(existing, "wspr_uploader_enabled", fallback=False)
-        )
-
-    return StationConfig(
+    base = existing or StationConfig(callsign=callsign, passcode=passcode)
+    config = replace(
+        base,
         callsign=callsign,
         passcode=passcode,
         passcode_in_keyring=use_keyring,
@@ -207,9 +234,35 @@ def _interactive_prompt(existing: StationConfig | None) -> StationConfig:
         beacon_comment=beacon_comment,
         kiss_host=kiss_host,
         kiss_port=kiss_port,
-        wspr_grid=wspr_grid,
-        wspr_power_dbm=wspr_power_dbm,
-        wspr_uploader_enabled=wspr_uploader_enabled,
+    )
+    # WSPR is experimental, so its questions are asked only if it is already
+    # configured. Otherwise the existing (or default) values are left alone.
+    if _has_wspr_settings(config):
+        config = _prompt_wspr_settings(prompt, config)
+    return config
+
+
+def _has_wspr_settings(config: StationConfig) -> bool:
+    """True if any WSPR setting shows that the station uses WSPR."""
+    return bool(config.wspr_enabled or config.wspr_grid or config.wspr_uploader_enabled)
+
+
+def _prompt_wspr_settings(prompt: _Prompt, config: StationConfig) -> StationConfig:
+    """Ask for the WSPR reporting settings, offering the current values."""
+    return replace(
+        config,
+        wspr_grid=prompt.optional_string(
+            "WSPR reporter grid (Maidenhead, e.g. EM12ab)",
+            default=config.wspr_grid,
+        ),
+        wspr_power_dbm=prompt.integer(
+            "Reported WSPR transmit power (dBm)",
+            default=config.wspr_power_dbm,
+        ),
+        wspr_uploader_enabled=_prompt_yes_no(
+            "Enable WSPR uploader queue (collect spots for later upload)?",
+            default=config.wspr_uploader_enabled,
+        ),
     )
 
 
@@ -218,7 +271,8 @@ def _default(
 ) -> object | None:
     if config is None:
         return fallback
-    return getattr(config, attr)
+    value: object = getattr(config, attr)
+    return value
 
 
 def _validate_callsign(value: str) -> None:
@@ -250,6 +304,7 @@ class _Prompt:
         transform: Callable[[str], str] | None = None,
         validator: Callable[[str], None] | None = None,
     ) -> str:
+        """Ask until a non-empty (and valid) answer is given; an empty answer keeps ``default``."""
         while True:
             prompt = _format_prompt(label, default)
             raw = self._input(prompt).strip()
@@ -271,6 +326,7 @@ class _Prompt:
             return value
 
     def optional_string(self, label: str, default: object | None = None) -> str | None:
+        """Ask for text; an empty answer keeps ``default``, or gives None if there is none."""
         prompt = _format_prompt(label, default)
         raw = self._input(prompt).strip()
         if not raw:
@@ -285,6 +341,7 @@ class _Prompt:
         minimum: int | None = None,
         maximum: int | None = None,
     ) -> int:
+        """Ask until the answer is an integer within ``minimum`` and ``maximum``."""
         while True:
             prompt = _format_prompt(label, default)
             raw = self._input(prompt).strip()
@@ -304,6 +361,7 @@ class _Prompt:
             return value
 
     def optional_float(self, label: str, default: object | None = None) -> float | None:
+        """Ask for a number; an empty answer keeps ``default``, or gives None if there is none."""
         while True:
             prompt = _format_prompt(label, default)
             raw = self._input(prompt).strip()
@@ -316,6 +374,7 @@ class _Prompt:
             return parsed
 
     def secret(self, label: str, default: object | None = None) -> str:
+        """Ask for a secret without echoing it, and for confirmation; empty keeps ``default``."""
         while True:
             if default is not None:
                 prompt = f"{label} [leave blank to keep existing]: "
@@ -341,7 +400,7 @@ def _format_prompt(label: str, default: object | None) -> str:
 
 def _parse_int(raw: object) -> int | None:
     try:
-        return int(raw)  # type: ignore[arg-type]
+        return int(cast(Any, raw))
     except (TypeError, ValueError):
         return None
 
@@ -381,13 +440,6 @@ def _maybe_render_direwolf_config(config: StationConfig, target_dir: Path) -> No
     replacements = {
         "AUDIO_SAMPLE_RATE": "22050",
         "CALLSIGN": config.callsign,
-        "PASSCODE": config.passcode,
-        "IGSERVER": f"{config.aprs_server} {config.aprs_port}",
-        "LATITUDE": _format_coordinate(config.latitude, fallback="REPLACE_LAT"),
-        "LONGITUDE": _format_coordinate(config.longitude, fallback="REPLACE_LON"),
-        "BEACON_COMMENT": _escape_comment(
-            config.beacon_comment or f"{config.callsign} Neo iGate"
-        ),
         "KISSPORT": str(config.kiss_port),
         "LOGDIR": str(log_dir),
     }
@@ -408,22 +460,12 @@ def _maybe_render_direwolf_config(config: StationConfig, target_dir: Path) -> No
 def _load_direwolf_template() -> str | None:
     try:
         return (
-            resources.files("neo_rx.templates")
+            resources.files("neo_aprs.templates")
             .joinpath("direwolf.conf")
             .read_text(encoding="utf-8")
         )
     except (FileNotFoundError, OSError):  # pragma: no cover - defensive
         return None
-
-
-def _format_coordinate(value: float | None, *, fallback: str) -> str:
-    if value is None:
-        return fallback
-    return f"{value:.6f}"
-
-
-def _escape_comment(comment: str) -> str:
-    return comment.replace('"', '\\"')
 
 
 def _prompt_yes_no(message: str, *, default: bool) -> bool:
@@ -439,65 +481,17 @@ def _prompt_yes_no(message: str, *, default: bool) -> bool:
         logger.warning("Please answer 'y' or 'n'")
 
 
-# Backward-compatible public alias for tests
-def prompt_yes_no(
-    message: str,
-    *,
-    default: bool,
-    input_func: Callable[[str], str] | None = None,
-    echo: Callable[[str], None] | None = None,
-) -> bool:
-    # Use injected input/echo if provided
-    if input_func is None and echo is None:
-        return _prompt_yes_no(message, default=default)
-    # Minimal reimplementation using injected functions
-    inp = input_func or input
-    log = echo or (lambda msg: logger.warning("%s", msg))
-    suffix = " [Y/n]" if default else " [y/N]"
-    while True:
-        response = inp(f"{message}{suffix}: ").strip().lower()
-        if not response:
-            return default
-        if response in {"y", "yes"}:
-            return True
-        if response in {"n", "no"}:
-            return False
-        log("Please answer 'y' or 'n'")
-
-
-class _PromptSession:
-    def __init__(
-        self,
-        existing: StationConfig | None,
-        *,
-        input_func: Callable[[str], str] | None = None,
-        echo: Callable[[str], None] | None = None,
-        secret_func: Callable[[str], str] | None = None,
-    ) -> None:
-        self.prompt = _Prompt(
-            existing, input_func=input_func, echo=echo, secret_func=secret_func
-        )
-
-    def ask_yes_no(self, message: str, default: bool) -> bool:
-        # Delegate to public prompt_yes_no with injected functions
-        return prompt_yes_no(
-            message,
-            default=default,
-            input_func=self.prompt._input,
-            echo=self.prompt._echo,
-        )
-
-
-def _offer_hardware_validation(config: StationConfig) -> None:
+def _offer_hardware_validation(
+    config: StationConfig, device: str | None = None
+) -> None:
     message = "Run a quick SDR/Direwolf validation now?"
     if not _prompt_yes_no(message, default=False):
         return
-    _run_hardware_validation(config)
+    _run_hardware_validation(config, device)
 
 
-def _run_hardware_validation(config: StationConfig) -> None:
-    logger.info("Running hardware validation...")
-
+def _check_commands() -> None:
+    """Report which of the radio tools are on the PATH."""
     command_checks = {
         "rtl_fm": "RTL-SDR capture utility",
         "rtl_test": "RTL-SDR self-test",
@@ -510,68 +504,59 @@ def _run_hardware_validation(config: StationConfig) -> None:
         else:
             logger.warning("[WARNING] %s: not found in PATH (%s)", command, description)
 
-    ppm_hint: str | None = None
-    if shutil.which("rtl_test"):
-        try:
-            proc = subprocess.run(
-                ["rtl_test", "-p", "-d", "0"],
-                capture_output=True,
-                text=True,
-                timeout=15,
-                check=False,
-            )
-            if proc.returncode == 0:
-                ppm_hint = _extract_ppm_from_output(proc.stdout)
-                if ppm_hint is not None:
-                    logger.info(
-                        "[OK     ] rtl_test: ppm offset %s detected; consider updating config",
-                        ppm_hint,
-                    )
-                else:
-                    logger.info(
-                        "[OK     ] rtl_test: frequency drift measurement complete"
-                    )
-            else:
-                snippet = (proc.stderr.strip() or proc.stdout.strip())[:120]
-                logger.warning(
-                    "[WARNING] rtl_test exit code %s: %s",
-                    proc.returncode,
-                    snippet,
-                )
-        except subprocess.TimeoutExpired:
-            logger.warning(
-                "[WARNING] rtl_test: timed out (ensure the SDR is connected)"
-            )
-        except OSError as exc:
-            logger.warning("[WARNING] rtl_test: failed to execute (%s)", exc)
 
-    result = probe_tcp_endpoint(config.kiss_host, config.kiss_port, timeout=1.0)
+def _measure_ppm(device: str | None) -> str | None:
+    """Run ``rtl_test -p`` and report the result; return the ppm offset if found."""
+    if not shutil.which("rtl_test"):
+        return None
+    try:
+        proc = subprocess.run(
+            ["rtl_test", "-p", "-d", "0" if device is None else device],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        logger.warning("[WARNING] rtl_test: timed out (ensure the SDR is connected)")
+        return None
+    except OSError as exc:
+        logger.warning("[WARNING] rtl_test: failed to execute (%s)", exc)
+        return None
+
+    if proc.returncode != 0:
+        snippet = (proc.stderr.strip() or proc.stdout.strip())[:120]
+        logger.warning("[WARNING] rtl_test exit code %s: %s", proc.returncode, snippet)
+        return None
+    ppm_hint = _extract_ppm_from_output(proc.stdout)
+    if ppm_hint is not None:
+        logger.info(
+            "[OK     ] rtl_test: ppm offset %s detected; consider updating config",
+            ppm_hint,
+        )
+    else:
+        logger.info("[OK     ] rtl_test: frequency drift measurement complete")
+    return ppm_hint
+
+
+def _check_endpoint(label: str, host: str, port: int, timeout: float) -> None:
+    """Report whether a TCP endpoint accepts a connection."""
+    result = probe_tcp_endpoint(host, port, timeout=timeout)
     if result.success:
-        logger.info(
-            "[OK     ] KISS: reachable at %s:%s", config.kiss_host, config.kiss_port
-        )
+        logger.info("[OK     ] %s: reachable at %s:%s", label, host, port)
     else:
         logger.warning(
-            "[WARNING] KISS: unable to reach %s:%s (%s)",
-            config.kiss_host,
-            config.kiss_port,
-            result.error,
+            "[WARNING] %s: unable to reach %s:%s (%s)", label, host, port, result.error
         )
 
-    aprs_result = probe_tcp_endpoint(config.aprs_server, config.aprs_port, timeout=2.0)
-    if aprs_result.success:
-        logger.info(
-            "[OK     ] APRS-IS: reachable at %s:%s",
-            config.aprs_server,
-            config.aprs_port,
-        )
-    else:
-        logger.warning(
-            "[WARNING] APRS-IS: unable to reach %s:%s (%s)",
-            config.aprs_server,
-            config.aprs_port,
-            aprs_result.error,
-        )
+
+def _run_hardware_validation(config: StationConfig, device: str | None = None) -> None:
+    logger.info("Running hardware validation...")
+
+    _check_commands()
+    ppm_hint = _measure_ppm(device)
+    _check_endpoint("KISS", config.kiss_host, config.kiss_port, timeout=1.0)
+    _check_endpoint("APRS-IS", config.aprs_server, config.aprs_port, timeout=2.0)
 
     _report_direwolf_log_summary()
 
@@ -579,7 +564,7 @@ def _run_hardware_validation(config: StationConfig) -> None:
         if _prompt_yes_no(
             "Launch Direwolf for a 15-second live capture?", default=False
         ):
-            _launch_direwolf_probe(config)
+            _launch_direwolf_probe(config, device)
 
     if ppm_hint is not None:
         logger.info(
@@ -640,7 +625,7 @@ def _can_launch_direwolf() -> bool:
     return shutil.which("rtl_fm") is not None and shutil.which("direwolf") is not None
 
 
-def _launch_direwolf_probe(config: StationConfig) -> None:
+def _launch_direwolf_probe(config: StationConfig, device: str | None = None) -> None:
     log_dir = config_module.get_logs_dir("aprs")
     log_dir.mkdir(parents=True, exist_ok=True)
     temp_log = log_dir / "direwolf_probe.log"
@@ -660,6 +645,8 @@ def _launch_direwolf_probe(config: StationConfig) -> None:
         "-F",
         "9",
     ]
+    if device is not None:
+        rtl_cmd.extend(["-d", device])
     if config.gain is not None:
         rtl_cmd.extend(["-g", str(config.gain)])
     if config.ppm_correction is not None:
@@ -667,18 +654,27 @@ def _launch_direwolf_probe(config: StationConfig) -> None:
 
     direwolf_conf = config_module.get_config_dir() / "direwolf.conf"
     if not direwolf_conf.exists():
-        direwolf_conf = config_module.get_config_dir() / "direwolf.conf"
-
-    if not direwolf_conf.exists():
         logger.warning(
             "[WARNING] Cannot launch Direwolf probe: direwolf.conf not found"
         )
         return
 
+    with tempfile.TemporaryDirectory(prefix="neo-rx-probe-") as runtime_dir:
+        try:
+            # The probe checks the radio and modem; it must not use APRS-IS.
+            modem_conf = write_modem_only_config(direwolf_conf, Path(runtime_dir))
+        except OSError as exc:
+            logger.warning("[WARNING] Cannot prepare Direwolf probe config: %s", exc)
+            return
+        _run_direwolf_probe(rtl_cmd, modem_conf, temp_log)
+
+
+def _run_direwolf_probe(rtl_cmd: list[str], modem_conf: Path, temp_log: Path) -> None:
+    """Pipe rtl_fm into Direwolf for 15 seconds and report the end of its log."""
     direwolf_cmd = [
         "direwolf",
         "-c",
-        str(direwolf_conf),
+        str(modem_conf),
         "-r",
         "22050",
         "-t",

@@ -2,6 +2,114 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+## [0.6.0] - 2026-12-22
+
+WSPR mode is experimental in this release: it does not currently work end to end (see `docs/wspr.md`).
+
+### Upgrade notes
+- Support for the old `neo-igate` names is removed. `neo-rx` no longer reads `~/.config/neo-igate`, the `NEO_IGATE_CONFIG_PATH` variable, or a passcode kept in the system keyring under the `neo-igate` service. If you still use any of them, move the folder to `~/.config/neo-rx`, set `NEO_RX_CONFIG_PATH`, or run `neo-rx aprs setup` again to store the passcode.
+- Options that did nothing are now rejected, so remove them from scripts and service files: `--device-id` on `adsb listen`, `find-devices`, `wspr scan`, `wspr calibrate`, and `wspr upload`; `--config` on `find-devices`; `--json` on `setup` and `listen` commands (`wspr setup`, which runs diagnostics, keeps it); and `wspr scan --schedule`.
+- If `latitude` and `longitude` are set under `[station]`, `neo-rx aprs listen` now publishes that position to APRS-IS itself. Remove them to disable the beacon.
+- Direwolf's APRS-IS settings (`IG*`, `IBEACON`, `sendto=IG` beacons) in an existing `direwolf.conf` are ignored by `neo-rx`, including any beacon interval or symbol set there. They can be deleted. Running Direwolf separately with them still uploads on its own.
+- Check `[upconverter] enabled` in `config.toml`: earlier versions of `aprs setup` could switch it on unintentionally.
+
+### Added
+- `neo-rx aprs summary` shows the stations heard in the last 24 hours, for use when the listener runs as a service.
+- `install.sh --adsb` (also offered interactively, default no) sets up ADS-B reception: `readsb` with RTL-SDR support and the `tar1090` map, using wiedehopf's install script, then points `readsb` at the chosen SDR. `--adsb-device` names it.
+- The installer's closing steps show the ADS-B commands after ADS-B setup, and mark the APRS steps as needed only for APRS.
+- An RTL-SDR can be saved for each mode in a `[devices]` table in `config.toml`, using `setup --device-id`. `listen` and `diagnostics` use it unless `--device-id` is given, and warn when two modes name the same device.
+- `--device-id` selects the RTL-SDR by serial number or index in `aprs listen` and `wspr listen`, and for the hardware checks in `setup` and `diagnostics`. `wspr diagnostics` now checks the SDR.
+- `adsb setup` and `adsb diagnostics` compare the ADS-B device with `/etc/default/readsb` and show what to change. `neo-rx` does not edit that file.
+- `adsb diagnostics` reports a `readsb` that cannot receive from an RTL-SDR: no `--device-type rtlsdr`, or a build without RTL-SDR support.
+- `wspr listen --duration`, `wspr upload --input`, `wspr diagnostics --band` and `--verbose`, and `wspr calibrate --json` now work. `wspr diagnostics` also reports the configuration, and fails if the `--config` file cannot be loaded.
+- APRS-IS position beacon with the registered tocall `APNEO1` (override with `software_tocall`), sent after 30 seconds and then every 30 minutes.
+- APRS iGate filtering: packets with `TCPIP`, `TCPXX`, `NOGATE`, or `RFONLY` in the header, and queries, are not forwarded; third-party packets are unwrapped first. Blocked packets are logged and counted as `filtered`.
+- Detection of stalled APRS-IS connections: after 90 seconds without server data the connection is aborted, discarding undelivered data, and reopened.
+
+### Changed
+- `make coverage` runs the tests and lists the lines no test reaches. CI fails if total test coverage falls below 84% (it is 87% now).
+- CI runs `mypy` and also runs for `refactor/**` branches. The code was reformatted with `ruff format`.
+- Documentation: `docs/diagnostics.md` describes what the diagnostics do now, including exit codes and the APRS-IS check, which connects but does not log in.
+- `scripts/verify_release.sh` always runs `mypy`, which now reports no errors.
+- `aprs setup` asks the WSPR questions only when the configuration already has WSPR settings, no longer whenever a system keyring is available.
+- With `--json`, log messages go to standard error, so standard output holds only the JSON document.
+- With both a custom data directory and an instance ID, log files go to `<data-dir>/instances/<id>/logs/<mode>/` like other instance data.
+- The installer asks one question about radio tools (`rtl-sdr`, `direwolf`) instead of asking about extras, and only offers system packages that are missing. All questions default to no.
+- `uninstall.sh` accepts `--target-dir`, `--purge`, and `--dry-run`, and asks before deleting logs and recorded data.
+- Internal: the largest functions (APRS, ADS-B and WSPR capture loops, ADS-B setup, and the command line) were split into smaller ones, with no intended change in behaviour.
+- Internal: more long functions were split into smaller ones (the WSPR listen, scan, calibrate and diagnostics commands and the `wsprd` runner, the WSPR uploader, the APRS SDR check, setup and activity summary, the ADS-B diagnostics, capture and device listing, and the keyboard listener), with no intended change.
+- WSPR mode is marked experimental: it does not currently work end to end. The problems are listed in `docs/wspr.md`, and WSPR commands print a warning.
+- `neo-rx` is now the only APRS-IS client; Direwolf is used purely as a modem, during listening and during the setup hardware probe.
+- Forwarded packets use the `qAO` q construct for receive-only iGates instead of `qAR`.
+- `software_tocall` now applies to the beacon only; packets heard on RF are no longer rewritten.
+- The Direwolf template no longer contains the APRS-IS passcode, server, or beacon settings.
+- The upconverter is disabled by default in new configurations.
+- ADS-B MQTT messages and the aircraft log include an `on_ground` field.
+
+### Fixed
+- `adsb diagnostics` no longer reports a serial number that begins with `0` or `1` as a device index; only a short number is.
+- Running the test suite no longer writes into your own `neo-rx` log files.
+- `--kiss-host` and `--kiss-port` override the configured KISS address in `aprs listen` and `aprs diagnostics`.
+- `wspr listen --band` with an unknown band is an error instead of silently monitoring 20m.
+- `adsb listen --json-path` and `adsb diagnostics --json-path` use only the named file, instead of silently reading another decoder's file when it is missing. Without the option, `adsb listen` auto-detects the file, preferring `readsb`'s.
+- `wspr listen` stops with an error, rather than opening the first SDR, if the saved device cannot be read.
+- `aprs listen` reports why audio capture stopped, such as `rtl_fm` not finding the SDR.
+- `neo-rx aprs listen` now restarts `rtl_fm` and Direwolf when the SDR drops off the USB bus and comes back. Before, `rtl_fm` stayed attached to the old connection and received nothing while the position beacon kept going. This needs the SDR to be chosen by serial number on Linux; otherwise the log says the check is off.
+- ADS-B and WSPR listeners shut down cleanly on `kill` or `systemctl stop`, restoring the terminal.
+- The APRS and ADS-B listeners mention the `s` and `q` keys only when they can read them, not when running as a service.
+- The 24-hour station summary includes frames from a log that has just been rotated.
+- Running from a source checkout with `PYTHONPATH=src` no longer loads a test stub in place of `pyrtlsdr`, which made `wspr diagnostics` report "Cannot list RTL-SDR devices".
+- A second shutdown signal no longer interrupts a listener's cleanup, which skipped the rest of it and ended in a traceback.
+- MQTT messages that the client library reports as unsent are queued, or kept in the queue, instead of being lost.
+- KISS frames are read with the port and command in the correct halves of the type byte; unknown commands no longer crash the listener, and repeated frame delimiters no longer drop a frame.
+- APRS-IS login no longer fails because a server name or callsign contains a word such as "bad".
+- Pressing `s` twice quickly in `adsb listen` no longer leaves logging stuck at warning level.
+- The Direwolf template no longer contains the `KISSMASK` line that Direwolf rejects. Existing `direwolf.conf` files keep it; it is harmless and can be deleted.
+- `make release` builds all six packages into `dist/`, so it lists and uploads all of them instead of only the metapackage.
+- The ADS-B listener no longer creates a log file that is never rotated, or logs each line twice with a relative data directory.
+- ADS-B diagnostics honours `--no-color` and `NO_COLOR`, and does not colour output that is not a terminal.
+- `scripts/verify_release.sh` no longer fails on `import neo_rx`, a module that no longer exists; it now checks `neo_adsb` and that the `neo-rx` metapackage is installed. `scripts/install_wsprd.sh` installs `wsprd` where `neo-wspr` looks for it.
+- `make build` stops when any package fails to build, and no longer reports "Built 0 wheels" on success.
+- Documentation: the README no longer says to `apt install readsb`; Debian's package cannot use an RTL-SDR.
+- Documentation: local wheel installation commands, and log rotation (`neo-rx` rotates its own logs; only `direwolf.log` needs `logrotate`).
+- Installer: prompts work when piped from `curl`; `--yes` no longer tries to add the user to the `sudo` group; target directories containing spaces work; reinstalling no longer leaves deleted files behind; `--dry-run` changes nothing; Python older than 3.11 is rejected; the final instructions show the correct log path.
+- `--no-aprsis` no longer lets Direwolf upload or beacon to APRS-IS.
+- Rerunning `aprs setup` keeps settings it does not ask about.
+- `aprs setup --dry-run` no longer deletes the configuration (with `--reset`) or changes the system keyring.
+- A line break inside a packet can no longer inject a second line into the APRS-IS stream.
+- ADS-B: an aircraft reported as on the ground no longer causes the whole update to be dropped, and an altitude of zero is no longer treated as missing.
+- ADS-B MQTT messages are now JSON objects; they were JSON-encoded twice. Consumers that decoded them twice need updating.
+- MQTT publishing works when host, port, or topic are not configured. Previously queued messages with no topic are discarded.
+- MQTT connects once instead of reporting a failed first attempt and connecting repeatedly, and an unreachable broker no longer stalls listener startup. Messages are queued until it connects.
+- The terminal is restored (echo on) however a listener exits, including Ctrl-C and startup failures.
+
+### Removed
+- Unused files: `wsjtx.deb`, `prep.sh`, a placeholder chat mode and `scripts/.gitkeep`.
+- The WSPR uploader's heartbeat (`send_heartbeat` and the `heartbeat_sent` output). The command line never accepted `--heartbeat`, and the call behind it could not succeed.
+- Unused code: the configuration layering module, the `NESDRBackend` radio abstraction, empty telemetry modules, the WSPR PPM apply/persist helpers and capture-cycle method, the ADS-B Exchange configuration writer, and several unused helpers.
+- Documentation of multi-file configuration layering and `NEO_RX_*__*` environment overrides, which were never connected to the application.
+
+## [0.5.1] - 2026-09-11
+
+### Added
+
+- Modernized dependency/tooling versions and added Python 3.13 support.
+- Removed the  aprslib  dependency; APRS-IS handling is now internal.
+- Added/updated multi-package packaging and  make setup ,  make mypy , build, and release workflows.
+- Removed obsolete backup source files.
+- Updated README, installation, Direwolf, diagnostics, WSPR, onboarding, and release documentation.
+- Added extensive  .github/copilot-instructions.md .
+- Minor APRS UX improvement: logs that  q  quits the listener.
+- APRS listener frequency temproary override via `--frequency-hz`.
+- APRS receive-only mode via `--no-aprsis` (No internet logging).
+
+## [0.5.0] - 2026-04-13
+
+### Added
+- Device discovery: `neo-rx {aprs,wspr,adsb} find-devices` lists connected RTL-SDR devices with serial numbers, for robust device addressing across thermal events and USB re-enumeration.
+- ADS-B diagnostics: expanded checks for device addressing (serial vs. index) and gain settings (fixed vs. auto) to help prevent thermal shutdown.
 
 ## [0.4.0] - 2025-12-22
 
@@ -16,7 +124,6 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 - Installer: fixed color fallback logic so colorized messages display reliably in common terminals.
-change does not break imports.
 
 ### Testing
 - Full local test run: 326 tests passed.

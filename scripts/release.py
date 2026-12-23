@@ -193,8 +193,19 @@ def build_packages(root: Path, dry_run: bool) -> None:
     for pkg, path in PACKAGE_PATHS.items():
         print(f"  Building {pkg}...")
         pkg_path = root / path
+        # Collect every package in the one directory that is listed and uploaded.
+        # Without --outdir each would be written to its own <package>/dist.
         run_command(
-            [sys.executable, "-m", "build", str(pkg_path)], cwd=root, capture=False
+            [
+                sys.executable,
+                "-m",
+                "build",
+                str(pkg_path),
+                "--outdir",
+                str(dist_dir),
+            ],
+            cwd=root,
+            capture=False,
         )
 
     # List built wheels
@@ -220,7 +231,6 @@ def upload_to_pypi(root: Path, dry_run: bool) -> None:
             cwd=root,
         )
 
-    root / "dist"
     run_command(
         [sys.executable, "-m", "twine", "upload", "dist/*"], cwd=root, capture=False
     )

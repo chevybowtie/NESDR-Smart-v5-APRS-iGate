@@ -13,7 +13,7 @@ import json
 import logging
 from typing import Any, Optional
 from pathlib import Path
-import random
+import threading
 import time as _time
 
 from .ondisk_queue import OnDiskQueue
@@ -23,42 +23,34 @@ try:
 except Exception:  # pragma: no cover - optional dependency
     mqtt = None  # type: ignore[assignment]
 
-# Allow tests to monkeypatch via neo_rx.telemetry.mqtt_publisher
-try:  # pragma: no cover - shim may not be present
-    from neo_rx.telemetry import mqtt_publisher as shim
-except Exception:
-    shim = None  # type: ignore[assignment]
-
 
 LOG = logging.getLogger(__name__)
 
 
 class MqttPublisher:
+    """Publishes JSON messages to an MQTT broker, buffering them on disk while it is unreachable."""
+
     def __init__(
         self,
         host: str = "127.0.0.1",
         port: int = 1883,
         buffer_dir: Optional[Path] = None,
         max_buffer_size: int = 10000,
+        connect_wait_s: float = 5.0,
     ) -> None:
-        client_ns = getattr(shim, "mqtt", None) or mqtt
-        time_ns = getattr(shim, "time", None) or _time
-        if client_ns is None:
+        if mqtt is None:
             raise ImportError("paho-mqtt is required for MqttPublisher")
         self._host = host
         self._port = port
-        self._client = client_ns.Client()
-        self._time = time_ns
+        self._client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+        self._time = _time
         self._connected = False
+        self._connected_event = threading.Event()
+        self._connect_wait_s = connect_wait_s
         self.topic: Optional[str] = None  # Default topic for publishing
         # wire basic callbacks to track connection state
         self._client.on_connect = self._on_connect
         self._client.on_disconnect = self._on_disconnect
-
-        # connection retry policy
-        self._max_retries = 5
-        self._initial_backoff = 0.5  # seconds
-        self._max_backoff = 30.0  # seconds
 
         # on-disk FIFO queue (durable)
         self._buffer_dir = buffer_dir or self._default_buffer_dir()
@@ -68,20 +60,32 @@ class MqttPublisher:
         # ensure on-disk queue directory exists
         self._ensure_buffer_dir()
 
-    def connect(self) -> None:
+    def connect(self) -> bool:
+        """Start connecting in the background and wait briefly for the broker.
+
+        The paho network thread makes the connection and keeps retrying, with
+        increasing delays, whenever it is down. Returns ``True`` if the broker
+        accepted within ``connect_wait_s``. Otherwise returns ``False``, and
+        published messages are queued on disk until a connection is made.
+        """
         LOG.debug("Connecting to MQTT broker %s:%s", self._host, self._port)
-        # Start network loop first so on_connect can fire during connect
-        try:
-            self._client.loop_start()
-        except Exception:
-            LOG.exception("Failed to start MQTT network loop")
-        # Attempt connect with backoff, relying on on_connect to set state
-        self._attempt_connect()
+        self._client.connect_async(self._host, self._port)
+        self._client.loop_start()
+        if self._connected_event.wait(self._connect_wait_s):
+            return True
+        LOG.warning(
+            "MQTT not connected to %s:%s after %.0fs; still trying, and queuing "
+            "messages until then",
+            self._host,
+            self._port,
+            self._connect_wait_s,
+        )
+        return False
 
     def publish(self, topic: str, payload: dict) -> None:
+        """Send a message, or queue it on disk if it cannot be sent now."""
         body = json.dumps(payload, default=str)
         LOG.debug("Publishing to %s: %s", topic, body)
-        # ensure we are connected (attempt reconnect with backoff if needed)
         if not self._connected:
             LOG.warning(
                 "MQTT client not connected; enqueueing message to on-disk queue"
@@ -90,18 +94,23 @@ class MqttPublisher:
             return
 
         try:
-            self._client.publish(topic, body)
+            if self._send(topic, body):
+                return
+            LOG.warning("MQTT client did not send the message; buffering it")
         except Exception:
-            LOG.exception("Publish failed; attempting reconnect and retry")
-            try:
-                self._attempt_connect()
-                self._client.publish(topic, body)
-            except Exception:
-                LOG.exception("Publish retry failed; buffering message")
-                # enqueue to durable queue on failure
-                self._enqueue_message(topic, body)
+            LOG.exception("Publish failed; buffering message")
+        self._enqueue_message(topic, body)
+
+    def _send(self, topic: str, body: str) -> bool:
+        """Hand a message to paho; return False if it reports a failure.
+
+        Messages are sent without acknowledgment (QoS 0), so ``True`` means
+        paho accepted the message, not that the broker has received it.
+        """
+        return self._client.publish(topic, body).rc == mqtt.MQTT_ERR_SUCCESS
 
     def close(self) -> None:
+        """Stop the network loop and disconnect, ignoring errors."""
         try:
             try:
                 self._client.loop_stop()
@@ -112,48 +121,36 @@ class MqttPublisher:
             LOG.exception("Failed to disconnect MQTT client")
 
     def _on_connect(
-        self, client: Any, userdata: Any, flags: Any, rc: int
-    ) -> None:  # pragma: no cover - callback
-        if rc == 0:
+        self,
+        client: Any,
+        userdata: Any,
+        flags: Any,
+        reason_code: Any,
+        properties: Any = None,
+    ) -> None:
+        """Handle the broker's reply to a connection attempt."""
+        if reason_code == 0:
             LOG.info("MQTT connected to %s:%s", self._host, self._port)
             self._connected = True
+            # Release connect() before draining, which may take a while.
+            self._connected_event.set()
             # drain buffer on successful connection
             self._drain_buffer()
         else:
-            LOG.warning("MQTT connect returned rc=%s", rc)
+            LOG.warning("MQTT connection refused: %s", reason_code)
 
     def _on_disconnect(
-        self, client: Any, userdata: Any, rc: int
-    ) -> None:  # pragma: no cover - callback
-        LOG.info("MQTT disconnected (rc=%s)", rc)
+        self,
+        client: Any,
+        userdata: Any,
+        flags: Any,
+        reason_code: Any,
+        properties: Any = None,
+    ) -> None:
+        """Record that the broker connection has ended."""
+        LOG.info("MQTT disconnected: %s", reason_code)
         self._connected = False
-
-    def _attempt_connect(self) -> None:
-        """Attempt to connect using exponential backoff. Raises on failure."""
-        backoff = self._initial_backoff
-        for attempt in range(1, self._max_retries + 1):
-            try:
-                self._client.connect(self._host, self._port)
-                # give a short moment for on_connect to be called via loop
-                # if loop isn't started yet, perform a small sleep
-                self._time.sleep(0.1)
-                if self._connected:
-                    return
-                # if not yet connected, wait a bit and check
-                self._time.sleep(min(backoff, self._max_backoff))
-                if self._connected:
-                    return
-                raise RuntimeError("Connect did not complete yet")
-            except Exception as exc:
-                LOG.warning("MQTT connect attempt %d failed: %s", attempt, exc)
-                if attempt == self._max_retries:
-                    LOG.error("MQTT connect failed after %d attempts", attempt)
-                    raise
-                # jittered backoff
-                jitter = random.uniform(0, backoff * 0.1)
-                sleep_for = min(self._max_backoff, backoff + jitter)
-                self._time.sleep(sleep_for)
-                backoff = min(self._max_backoff, backoff * 2)
+        self._connected_event.clear()
 
     def _default_buffer_dir(self) -> Path:
         """Return default buffer directory using XDG_STATE_HOME or fallback."""
@@ -206,7 +203,20 @@ class MqttPublisher:
                     record = json.loads(text)
                     topic = record.get("topic")
                     body = record.get("body")
-                    self._client.publish(topic, body)
+                    if not topic:
+                        # Can never be delivered, so do not retry it forever.
+                        LOG.warning("Discarding queued message with no topic: %s", p)
+                        self._queue.remove(p)
+                        continue
+                    if not self._send(topic, body):
+                        # The connection is unusable; try again on the next one.
+                        LOG.warning(
+                            "MQTT client did not send %s; keeping the rest of "
+                            "the queue",
+                            p,
+                        )
+                        failed.extend(files[files.index(p) :])
+                        break
                     # remove on success
                     self._queue.remove(p)
                 except Exception:

@@ -5,13 +5,24 @@ Estimates PPM offset from decoded spots.
 
 from __future__ import annotations
 
+import json
 import logging
 from argparse import Namespace
 from pathlib import Path
+from typing import Any
 
 from neo_core import config as config_module
+from neo_wspr.wspr.bands import BAND_DIAL_HZ
 
 LOG = logging.getLogger(__name__)
+
+
+def _expected_frequency(band: str | None, cfg: Any) -> int | None:
+    """The frequency the spots should be at: the chosen band, else the first configured."""
+    if band:
+        return BAND_DIAL_HZ.get(band)
+    configured_bands = getattr(cfg, "wspr_bands_hz", None)
+    return configured_bands[0] if configured_bands else None
 
 
 def run_calibrate(args: Namespace) -> int:
@@ -34,35 +45,16 @@ def run_calibrate(args: Namespace) -> int:
         estimate_offset_from_spots,
     )
 
-    # Determine spots file: CLI override -> config data dir
-    spots_path = None
-    if getattr(args, "samples", None):
-        spots_path = Path(getattr(args, "samples"))
-    else:
-        spots_path = data_dir / "wspr_spots.jsonl"
+    # Spots file: CLI override -> config data dir
+    samples = getattr(args, "samples", None)
+    spots_path = Path(samples) if samples else data_dir / "wspr_spots.jsonl"
 
     spots = load_spots_from_jsonl(spots_path)
     if not spots:
         LOG.warning("No spots found in %s; cannot calibrate", spots_path)
         return 1
 
-    # Expected frequency: CLI override > config first band (if present)
-    expected_freq = None
-    band_str = getattr(args, "band", None)
-    if band_str:
-        band_mapping = {
-            "80m": 3_594_000,
-            "40m": 7_038_600,
-            "30m": 10_140_200,
-            "20m": 14_095_600,
-            "10m": 28_124_600,
-            "6m": 50_294_800,
-            "2m": 144_489_000,
-            "70cm": 432_500_000,
-        }
-        expected_freq = band_mapping.get(band_str)
-    elif cfg and getattr(cfg, "wspr_bands_hz", None):
-        expected_freq = cfg.wspr_bands_hz[0]
+    expected_freq = _expected_frequency(getattr(args, "band", None), cfg)
 
     try:
         result = estimate_offset_from_spots(spots, expected_freq)
@@ -84,5 +76,8 @@ def run_calibrate(args: Namespace) -> int:
     LOG.info(
         "To apply this correction, add ppm_correction = %.3f to your config.toml", ppm
     )
+
+    if getattr(args, "json", False):
+        print(json.dumps(result, indent=2))
 
     return 0

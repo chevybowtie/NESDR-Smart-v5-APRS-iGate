@@ -46,13 +46,13 @@ echo "NOTE: rtl_fm outputs 16-bit little-endian PCM" >&2
 set +o pipefail
 if [ "${SOX_AVAILABLE}" = true ]; then
   rtl_fm -d "${RTL_DEVICE_INDEX}" -f "${FREQUENCY_HZ}" -M fm -s "${AUDIO_SAMPLE_RATE}" \
-    -g "${GAIN}" -p "${RTL_PPM}" -E deemp -A fast -F 9 \
+    -g "${GAIN}" -p "${RTL_PPM}" \
     | head -c "${AUDIO_BYTES}" \
     | tee "${AUDIO_OUTPUT_RAW}" \
     | sox -t raw -r "${AUDIO_SAMPLE_RATE}" -es -b 16 -c 1 -V1 - "${AUDIO_OUTPUT_WAV}"
 else
   rtl_fm -d "${RTL_DEVICE_INDEX}" -f "${FREQUENCY_HZ}" -M fm -s "${AUDIO_SAMPLE_RATE}" \
-    -g "${GAIN}" -p "${RTL_PPM}" -E deemp -A fast -F 9 \
+    -g "${GAIN}" -p "${RTL_PPM}" \
     | head -c "${AUDIO_BYTES}" \
     > "${AUDIO_OUTPUT_RAW}"
 fi

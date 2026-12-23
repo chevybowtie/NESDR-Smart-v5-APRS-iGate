@@ -63,9 +63,6 @@ def test_interactive_prompt_keyring_store(monkeypatch) -> None:
             "Beacon",  # comment
             "192.0.2.1",  # kiss host
             "9001",  # kiss port
-            "EM12ab",  # wspr grid
-            "37",  # wspr power
-            "y",  # wspr uploader enabled
         ]
     )
     passwords = iter(["pass123", "pass123"])
@@ -91,9 +88,6 @@ def test_interactive_prompt_keyring_store(monkeypatch) -> None:
     assert config.latitude == pytest.approx(30.5)
     assert config.longitude == pytest.approx(-97.7)
     assert config.kiss_port == 9001
-    assert config.wspr_grid == "EM12ab"
-    assert config.wspr_power_dbm == 37
-    assert config.wspr_uploader_enabled is True
     assert store_calls == [("N0TEST-1", "pass123")]
 
 
@@ -209,7 +203,7 @@ def test_run_hardware_validation_reports(monkeypatch, caplog) -> None:
     monkeypatch.setattr(setup, "_can_launch_direwolf", lambda: True)
     launch_calls: list[StationConfig] = []
     monkeypatch.setattr(
-        setup, "_launch_direwolf_probe", lambda cfg: launch_calls.append(cfg)
+        setup, "_launch_direwolf_probe", lambda cfg, _device: launch_calls.append(cfg)
     )
     prompt_calls: list[str] = []
     monkeypatch.setattr(
@@ -257,7 +251,7 @@ def test_run_hardware_validation_launches_probe(monkeypatch, caplog) -> None:
     )
     launch_calls: list[StationConfig] = []
     monkeypatch.setattr(
-        setup, "_launch_direwolf_probe", lambda cfg: launch_calls.append(cfg)
+        setup, "_launch_direwolf_probe", lambda cfg, _device: launch_calls.append(cfg)
     )
 
     prompts = iter([True])

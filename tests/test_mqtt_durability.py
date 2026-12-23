@@ -3,7 +3,16 @@
 import types
 
 
-import neo_rx.telemetry.mqtt_publisher as mp
+import neo_telemetry.mqtt_publisher as mp
+
+
+def _fake_paho(factory):
+    """Stand in for the paho module, whose Client takes the callback API version."""
+    return types.SimpleNamespace(
+        Client=lambda _api_version: factory(),
+        CallbackAPIVersion=types.SimpleNamespace(VERSION2=2),
+        MQTT_ERR_SUCCESS=0,
+    )
 
 
 class MockClient:
@@ -15,16 +24,13 @@ class MockClient:
         self._connect_calls = 0
         self._attempts = 0
 
-    def connect(self, host, port):
-        self._connect_calls += 1
-        fail_times = self._behavior.get("connect_fail_times", 0)
-        if self._connect_calls <= fail_times:
-            raise RuntimeError("simulated connect failure")
-        if callable(self.on_connect):
-            self.on_connect(self, None, None, 0)
+    def connect_async(self, host, port):
+        self._target = (host, port)
 
     def loop_start(self):
-        return None
+        self._connect_calls += 1
+        if callable(self.on_connect):
+            self.on_connect(self, None, None, 0)
 
     def loop_stop(self):
         return None
@@ -40,15 +46,15 @@ class MockClient:
         if self._attempts <= pub_fail:
             raise RuntimeError("simulated publish failure")
         self._publish_calls.append((topic, body))
-        return None
+        return types.SimpleNamespace(rc=0)
 
 
 def test_queue_persists_across_restart(monkeypatch, tmp_path):
     """Messages enqueued before restart are published after restart."""
-    monkeypatch.setattr(mp.time, "sleep", lambda x: None)
+    monkeypatch.setattr(mp._time, "sleep", lambda x: None)
 
     # Use a publisher to enqueue messages (no connect)
-    monkeypatch.setattr(mp, "mqtt", types.SimpleNamespace(Client=lambda: MockClient()))
+    monkeypatch.setattr(mp, "mqtt", _fake_paho(lambda: MockClient()))
     pub = mp.MqttPublisher(host="fake", port=1883, buffer_dir=tmp_path)
     pub.publish("neo_rx/wspr/spot", {"n": 1})
     pub.publish("neo_rx/wspr/spot", {"n": 2})
@@ -59,7 +65,7 @@ def test_queue_persists_across_restart(monkeypatch, tmp_path):
 
     # Simulate restart: new publisher should drain queue on connect
     mock = MockClient()
-    monkeypatch.setattr(mp, "mqtt", types.SimpleNamespace(Client=lambda: mock))
+    monkeypatch.setattr(mp, "mqtt", _fake_paho(lambda: mock))
     new_pub = mp.MqttPublisher(host="fake", port=1883, buffer_dir=tmp_path)
     new_pub.connect()
 
@@ -70,10 +76,10 @@ def test_queue_persists_across_restart(monkeypatch, tmp_path):
 
 def test_partial_delivery_on_restart_leaves_failed(monkeypatch, tmp_path):
     """If some publishes fail during drain, failed messages remain in queue."""
-    monkeypatch.setattr(mp.time, "sleep", lambda x: None)
+    monkeypatch.setattr(mp._time, "sleep", lambda x: None)
 
     # Enqueue three messages
-    monkeypatch.setattr(mp, "mqtt", types.SimpleNamespace(Client=lambda: MockClient()))
+    monkeypatch.setattr(mp, "mqtt", _fake_paho(lambda: MockClient()))
     pub = mp.MqttPublisher(host="fake", port=1883, buffer_dir=tmp_path)
     for i in range(3):
         pub.publish(f"neo_rx/test/{i}", {"msg": i})
@@ -81,7 +87,7 @@ def test_partial_delivery_on_restart_leaves_failed(monkeypatch, tmp_path):
     # Simulate restart with a client that will fail on the first publish only
     behavior = {"publish_fail_times": 1}
     mock = MockClient(behavior=behavior)
-    monkeypatch.setattr(mp, "mqtt", types.SimpleNamespace(Client=lambda: mock))
+    monkeypatch.setattr(mp, "mqtt", _fake_paho(lambda: mock))
 
     new_pub = mp.MqttPublisher(host="fake", port=1883, buffer_dir=tmp_path)
     new_pub.connect()

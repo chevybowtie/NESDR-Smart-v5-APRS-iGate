@@ -72,10 +72,10 @@ trap 'echo "Stopping pipeline..." >&2; kill 0' INT TERM
   echo "rtl_ppm: $RTL_PPM"
 } >>"$LOG_FILE"
 
-# rtl_fm options: narrow FM, de-emphasis, fast AGC, 9 ksps output decimation
+# Keep rtl_fm demodulation and filtering at defaults for APRS audio.
 set +o pipefail
 rtl_fm -d "$RTL_DEVICE_INDEX" -f "$FREQUENCY_HZ" -M fm -s "$AUDIO_SAMPLE_RATE" \
-  -g "$GAIN" -p "$RTL_PPM" -E deemp -A fast -F 9 \
+  -g "$GAIN" -p "$RTL_PPM" \
   | direwolf -c "$CONFIG_PATH" -r "$AUDIO_SAMPLE_RATE" -t 0 - \
   2>&1 | tee -a "$LOG_FILE"
 EXIT_CODE=${PIPESTATUS[1]:-0}

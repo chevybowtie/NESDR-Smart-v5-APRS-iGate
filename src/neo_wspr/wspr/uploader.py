@@ -11,9 +11,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, cast
 
-# Import version from neo_rx package to maintain compatibility during migration
 try:
-    from neo_rx import __version__
+    from neo_core import __version__
 except ImportError:
     __version__ = "0.2.2"  # Fallback during development
 
@@ -41,7 +40,7 @@ class WsprUploader:
         credentials: Dict[str, str] | None = None,
         queue_path: str | Path | None = None,
         base_url: str | None = None,
-        session: object | None = None,
+        session: Any = None,  # a requests.Session, or a stand-in
         clock: Callable[[], float] | None = None,
     ) -> None:
         if requests is None:  # pragma: no cover - exercised when extra missing
@@ -127,37 +126,6 @@ class WsprUploader:
         success_message = f"Uploaded WSPR spot {params.get('tcall')} ({params.get('tgrid')} → {params.get('rgrid')})"
         return self._perform_request(params, success_log=success_message)
 
-    def send_heartbeat(
-        self,
-        *,
-        reporter_call: str,
-        reporter_grid: str,
-        dial_freq_hz: float,
-        target_freq_hz: float | None = None,
-        reporter_power_dbm: float | int | None = None,
-        percent_time: float | int | None = None,
-    ) -> bool:
-        """Send a wsprstat heartbeat when no uploads were performed."""
-
-        self._last_upload_error = None
-        params = self._build_stat_params(
-            reporter_call=reporter_call,
-            reporter_grid=reporter_grid,
-            dial_freq_hz=dial_freq_hz,
-            target_freq_hz=target_freq_hz,
-            reporter_power_dbm=reporter_power_dbm,
-            percent_time=percent_time,
-        )
-        if params is None:
-            if self._last_upload_error is None:
-                self._last_upload_error = "Heartbeat missing metadata"
-            return False
-
-        success_message = (
-            f"Sent WSPR heartbeat for {params.get('rcall')} at {params.get('rqrg')} MHz"
-        )
-        return self._perform_request(params, success_log=success_message)
-
     def drain(
         self, max_items: Optional[int] = None, *, daemon: bool = False
     ) -> Dict[str, Any]:
@@ -183,6 +151,32 @@ class WsprUploader:
                 "next_attempt_in": remaining,
             }
 
+        attempted, succeeded, failed_items, first_error = self._upload_items(
+            items, max_items
+        )
+
+        self._rewrite_queue(failed_items)
+        result: Dict[str, Any] = {
+            "attempted": attempted,
+            "succeeded": succeeded,
+            "failed": len(failed_items),
+        }
+        if first_error:
+            result["last_error"] = first_error
+
+        if daemon and attempted > 0:
+            if succeeded == 0:
+                delay = self._record_daemon_failure()
+                result["backoff_seconds"] = delay
+            else:
+                self._reset_daemon_backoff()
+
+        return result
+
+    def _upload_items(
+        self, items: List[Dict], max_items: Optional[int]
+    ) -> tuple[int, int, List[Dict], Optional[str]]:
+        """Upload each item; return (attempted, succeeded, items to keep, first error)."""
         attempted = 0
         succeeded = 0
         failed_items: List[Dict] = []
@@ -208,97 +202,46 @@ class WsprUploader:
             else:
                 failed_items.append(spot)
                 if first_error is None:
-                    reason = (
+                    first_error = (
                         self._last_upload_error
                         or f"Upload failed for {spot.get('call')}"
                     )
-                    first_error = reason
-
-        self._rewrite_queue(failed_items)
-        result: Dict[str, Any] = {
-            "attempted": attempted,
-            "succeeded": succeeded,
-            "failed": len(failed_items),
-        }
-        if first_error:
-            result["last_error"] = first_error
-
-        if daemon and attempted > 0:
-            if succeeded == 0:
-                delay = self._record_daemon_failure()
-                result["backoff_seconds"] = delay
-            else:
-                self._reset_daemon_backoff()
-
-        return result
+        return attempted, succeeded, failed_items, first_error
 
     @property
     def last_error(self) -> Optional[str]:
+        """The reason the latest upload failed, or None."""
         return self._last_upload_error
 
     # --- Helpers ----------------------------------------------------------
     def _build_query_params(self, spot: Dict) -> Dict | None:
         self._last_upload_error = None
-        missing: list[str] = []
 
         reporter_call = _as_str(spot.get("reporter_callsign"))
         reporter_grid = _as_str(spot.get("reporter_grid"))
-        reporter_power_raw = spot.get("reporter_power_dbm")
-        reporter_power: Optional[float] = None
-        if reporter_power_raw is not None:
-            try:
-                reporter_power = float(reporter_power_raw)
-            except (TypeError, ValueError):
-                reporter_power = None
-
+        reporter_power = _as_float(spot.get("reporter_power_dbm"))
         target_call = _as_str(spot.get("call"))
         target_grid = _as_str(spot.get("grid"))
-
-        freq_raw = spot.get("freq_hz")
-        freq_hz: Optional[float] = None
-        if freq_raw is not None:
-            try:
-                freq_hz = float(freq_raw)
-            except (TypeError, ValueError):
-                freq_hz = None
-
-        dial_freq_raw = spot.get("dial_freq_hz")
-        dial_freq_hz: Optional[float] = None
-        if dial_freq_raw is not None:
-            try:
-                dial_freq_hz = float(dial_freq_raw)
-            except (TypeError, ValueError):
-                dial_freq_hz = None
-
-        snr_raw = spot.get("snr_db")
-        snr_db: Optional[float] = None
-        if snr_raw is not None:
-            try:
-                snr_db = float(snr_raw)
-            except (TypeError, ValueError):
-                snr_db = None
-
+        freq_hz = _as_float(spot.get("freq_hz"))
+        dial_freq_hz = _as_float(spot.get("dial_freq_hz"))
+        snr_db = _as_float(spot.get("snr_db"))
         slot_start = _parse_slot_start(spot.get("slot_start_utc"))
 
-        if not reporter_call:
-            missing.append("reporter_callsign")
-        if not reporter_grid:
-            missing.append("reporter_grid")
-        if reporter_power is None:
-            missing.append("reporter_power_dbm")
-        if not target_call:
-            missing.append("call")
-        if not target_grid:
-            missing.append("grid")
-        if freq_hz is None:
-            missing.append("freq_hz")
-        if dial_freq_hz is None:
-            missing.append("dial_freq_hz")
-        if snr_db is None:
-            missing.append("snr_db")
-        if slot_start is None:
-            missing.append("slot_start_utc")
-
+        required = {
+            "reporter_callsign": reporter_call,
+            "reporter_grid": reporter_grid,
+            "reporter_power_dbm": reporter_power,
+            "call": target_call,
+            "grid": target_grid,
+            "freq_hz": freq_hz,
+            "dial_freq_hz": dial_freq_hz,
+            "snr_db": snr_db,
+            "slot_start_utc": slot_start,
+        }
+        # An empty callsign or grid counts as missing; a power of 0 dBm does not.
+        missing = [
+            name for name, value in required.items() if value is None or value == ""
+        ]
         if missing:
             missing_fields = ", ".join(sorted(missing))
             LOG.warning(
@@ -318,7 +261,7 @@ class WsprUploader:
         snr_db = cast(float, snr_db)
         reporter_power = cast(float, reporter_power)
 
-        params = {
+        return {
             "function": "wspr",
             "rcall": reporter_call,
             "rgrid": reporter_grid,
@@ -335,70 +278,6 @@ class WsprUploader:
             "version": self._version_tag,
             "mode": "2",
         }
-        return params
-
-    def _build_stat_params(
-        self,
-        *,
-        reporter_call: object,
-        reporter_grid: object,
-        dial_freq_hz: object,
-        target_freq_hz: object | None,
-        reporter_power_dbm: object | None,
-        percent_time: object | None,
-    ) -> Dict | None:
-        missing: list[str] = []
-
-        call = _as_str(reporter_call)
-        if not call:
-            missing.append("reporter_callsign")
-
-        grid = _as_str(reporter_grid)
-        if not grid:
-            missing.append("reporter_grid")
-
-        dial_freq = _as_float(dial_freq_hz)
-        if dial_freq is None:
-            missing.append("dial_freq_hz")
-
-        target_freq = _as_float(
-            target_freq_hz if target_freq_hz is not None else dial_freq
-        )
-        if target_freq is None:
-            missing.append("target_freq_hz")
-
-        power = _as_float(reporter_power_dbm)
-        if power is None:
-            missing.append("reporter_power_dbm")
-
-        pct = _as_float(percent_time if percent_time is not None else 100.0)
-        if pct is None:
-            missing.append("percent_time")
-
-        if missing:
-            missing_fields = ", ".join(sorted(missing))
-            LOG.warning("Skipping WSPR heartbeat; missing metadata: %s", missing_fields)
-            self._last_upload_error = f"Heartbeat missing metadata: {missing_fields}"
-            return None
-
-        pct = cast(float, pct)
-        dial_freq = cast(float, dial_freq)
-        target_freq = cast(float, target_freq)
-        power = cast(float, power)
-        pct = max(0.0, min(100.0, pct))
-
-        params = {
-            "function": "wsprstat",
-            "rcall": call,
-            "rgrid": grid,
-            "rqrg": _format_freq_mhz(dial_freq),
-            "tpct": f"{int(round(pct))}",
-            "tqrg": _format_freq_mhz(target_freq),
-            "dbm": f"{int(round(power))}",
-            "version": self._version_tag,
-            "mode": "2",
-        }
-        return params
 
     def _perform_request(self, params: Dict[str, str], *, success_log: str) -> bool:
         function = params.get("function", "wspr")
@@ -487,10 +366,11 @@ def _as_str(value: object | None) -> Optional[str]:
     return text or None
 
 
-def _as_float(value: Any | None) -> Optional[float]:
+def _as_float(value: object | None) -> Optional[float]:
+    """Return ``value`` as a float, or None if it is missing or not a number."""
     if value is None:
         return None
     try:
-        return float(value)
+        return float(value)  # type: ignore[arg-type]
     except (TypeError, ValueError):
         return None

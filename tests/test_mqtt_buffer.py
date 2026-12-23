@@ -4,7 +4,16 @@ import json
 import types
 
 
-import neo_rx.telemetry.mqtt_publisher as mp
+import neo_telemetry.mqtt_publisher as mp
+
+
+def _fake_paho(factory):
+    """Stand in for the paho module, whose Client takes the callback API version."""
+    return types.SimpleNamespace(
+        Client=lambda _api_version: factory(),
+        CallbackAPIVersion=types.SimpleNamespace(VERSION2=2),
+        MQTT_ERR_SUCCESS=0,
+    )
 
 
 class MockClient:
@@ -15,16 +24,13 @@ class MockClient:
         self._publish_calls = []
         self._behavior = behavior or {}
 
-    def connect(self, host, port):
-        self._connect_calls += 1
-        fail_times = self._behavior.get("connect_fail_times", 0)
-        if self._connect_calls <= fail_times:
-            raise RuntimeError("simulated connect failure")
-        if callable(self.on_connect):
-            self.on_connect(self, None, None, 0)
+    def connect_async(self, host, port):
+        self._target = (host, port)
 
     def loop_start(self):
-        return None
+        self._connect_calls += 1
+        if callable(self.on_connect):
+            self.on_connect(self, None, None, 0)
 
     def loop_stop(self):
         return None
@@ -37,18 +43,14 @@ class MockClient:
         pub_fail = self._behavior.get("publish_fail_times", 0)
         if len(self._publish_calls) <= pub_fail:
             raise RuntimeError("simulated publish failure")
-        return None
+        return types.SimpleNamespace(rc=0)
 
 
 def test_buffer_message_when_not_connected(monkeypatch, tmp_path):
     """When disconnected, messages should be buffered to disk."""
-    monkeypatch.setattr(mp.time, "sleep", lambda x: None)
+    monkeypatch.setattr(mp._time, "sleep", lambda x: None)
 
-    # Client that never connects
-    behavior = {"connect_fail_times": 999}
-    monkeypatch.setattr(
-        mp, "mqtt", types.SimpleNamespace(Client=lambda: MockClient(behavior=behavior))
-    )
+    monkeypatch.setattr(mp, "mqtt", _fake_paho(lambda: MockClient()))
 
     pub = mp.MqttPublisher(host="fake", port=1883, buffer_dir=tmp_path)
 
@@ -66,7 +68,7 @@ def test_buffer_message_when_not_connected(monkeypatch, tmp_path):
 
 def test_drain_buffer_on_connect(monkeypatch, tmp_path):
     """When connection is established, buffered messages should be sent."""
-    monkeypatch.setattr(mp.time, "sleep", lambda x: None)
+    monkeypatch.setattr(mp._time, "sleep", lambda x: None)
 
     # Create a queue with one message
     queue_dir = tmp_path / "queue"
@@ -79,7 +81,7 @@ def test_drain_buffer_on_connect(monkeypatch, tmp_path):
     )
 
     mock = MockClient()
-    monkeypatch.setattr(mp, "mqtt", types.SimpleNamespace(Client=lambda: mock))
+    monkeypatch.setattr(mp, "mqtt", _fake_paho(lambda: mock))
 
     pub = mp.MqttPublisher(host="fake", port=1883, buffer_dir=tmp_path)
     pub.connect()
@@ -93,12 +95,9 @@ def test_drain_buffer_on_connect(monkeypatch, tmp_path):
 
 def test_buffer_rotation_at_capacity(monkeypatch, tmp_path):
     """When buffer reaches max size, oldest messages should be dropped."""
-    monkeypatch.setattr(mp.time, "sleep", lambda x: None)
+    monkeypatch.setattr(mp._time, "sleep", lambda x: None)
 
-    behavior = {"connect_fail_times": 999}
-    monkeypatch.setattr(
-        mp, "mqtt", types.SimpleNamespace(Client=lambda: MockClient(behavior=behavior))
-    )
+    monkeypatch.setattr(mp, "mqtt", _fake_paho(lambda: MockClient()))
 
     # Small buffer size for testing
     pub = mp.MqttPublisher(
@@ -123,7 +122,7 @@ def test_buffer_rotation_at_capacity(monkeypatch, tmp_path):
 
 def test_partial_drain_on_publish_failure(monkeypatch, tmp_path):
     """If some buffered messages fail to publish, they should remain in buffer."""
-    monkeypatch.setattr(mp.time, "sleep", lambda x: None)
+    monkeypatch.setattr(mp._time, "sleep", lambda x: None)
 
     # Create queue with 3 messages
     queue_dir = tmp_path / "queue"
@@ -143,7 +142,7 @@ def test_partial_drain_on_publish_failure(monkeypatch, tmp_path):
     # Mock client that fails on 2nd and 3rd publish
     behavior = {"publish_fail_times": 2}
     mock = MockClient(behavior=behavior)
-    monkeypatch.setattr(mp, "mqtt", types.SimpleNamespace(Client=lambda: mock))
+    monkeypatch.setattr(mp, "mqtt", _fake_paho(lambda: mock))
 
     pub = mp.MqttPublisher(host="fake", port=1883, buffer_dir=tmp_path)
     pub.connect()
@@ -156,7 +155,7 @@ def test_partial_drain_on_publish_failure(monkeypatch, tmp_path):
 
 def test_buffer_dir_creation(monkeypatch, tmp_path):
     """Buffer directory should be created if it doesn't exist."""
-    monkeypatch.setattr(mp, "mqtt", types.SimpleNamespace(Client=lambda: MockClient()))
+    monkeypatch.setattr(mp, "mqtt", _fake_paho(lambda: MockClient()))
 
     buffer_dir = tmp_path / "nested" / "mqtt"
     assert not buffer_dir.exists()

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass, field
@@ -17,7 +18,25 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from neo_core import config as config_module
+from neo_core.diagnostics_helpers import check_disk_space as _check_disk_space
+
 LOG = logging.getLogger(__name__)
+
+READSB_CONFIG = Path("/etc/default/readsb")
+# "--device X" or "--device=X", but not "--device-type".
+_READSB_DEVICE = re.compile(r"""--device(?:=|\s+)["']?([^\s"']+)""")
+_READSB_DEVICE_TYPE = re.compile(r"""--device-type(?:=|\s+)["']?([\w-]+)""")
+_READSB_RESTART = "then run: sudo systemctl restart readsb"
+_READSB_NEEDS_SUPPORT = (
+    "Install a readsb built with RTL-SDR support, or another decoder "
+    "such as dump1090-fa"
+)
+
+
+def _looks_like_index(device: str) -> bool:
+    """Return True for a short number such as ``0`` or ``1``, which is an index."""
+    return device.isdigit() and len(device) <= 2
 
 
 @dataclass
@@ -147,7 +166,7 @@ def check_dump1090_running() -> DiagnosticResult:
         "checked_services": services,
         "hint": "Enable and start readsb: sudo systemctl enable --now readsb",
     }
-    
+
     # Check if readsb is in failure state and check logs
     try:
         result = subprocess.run(
@@ -175,48 +194,53 @@ def check_dump1090_running() -> DiagnosticResult:
     )
 
 
-def check_dump1090_json(
-    json_path: str | Path = "/run/readsb/aircraft.json",
-) -> DiagnosticResult:
-    """Check if decoder JSON output is available and valid (prefer readsb)."""
-    path = Path(json_path)
-    default_paths = [
-        "/run/readsb/aircraft.json",
-        "/run/dump1090-fa/aircraft.json",
-        "/run/dump1090/aircraft.json",
-        "/run/dump1090-mutability/aircraft.json",
-    ]
-    using_default = str(json_path) in default_paths
+_DEFAULT_JSON_PATHS = (
+    "/run/readsb/aircraft.json",
+    "/run/dump1090-fa/aircraft.json",
+    "/run/dump1090/aircraft.json",
+    "/run/dump1090-mutability/aircraft.json",
+)
 
-    if not path.exists():
-        # Only check alternative paths if user didn't specify a custom path
-        if using_default:
-            alt_paths = [Path(p) for p in default_paths if p != str(json_path)]
-            for alt_path in alt_paths:
-                if alt_path.exists():
-                    path = alt_path
-                    break
-            else:
-                return DiagnosticResult(
-                    name="dump1090_json",
-                    status="ERROR",
-                    message="aircraft.json not found",
-                    details={
-                        "checked_paths": [str(json_path)] + [str(p) for p in alt_paths],
-                        "hint": "Ensure readsb or dump1090 is running",
-                    },
-                )
-        else:
-            # Custom path specified but doesn't exist
-            return DiagnosticResult(
-                name="dump1090_json",
-                status="ERROR",
-                message="aircraft.json not found",
-                details={
-                    "path": str(json_path),
-                    "hint": "Check the specified path or ensure decoder is running",
-                },
-            )
+
+def _locate_aircraft_json(json_path: str | Path | None) -> Path | DiagnosticResult:
+    """Return the file to check, or the error result if there is none."""
+    if json_path is not None:
+        path = Path(json_path)
+        if path.exists():
+            return path
+        return DiagnosticResult(
+            name="dump1090_json",
+            status="ERROR",
+            message="aircraft.json not found",
+            details={
+                "path": str(path),
+                "hint": "Check the specified path or ensure decoder is running",
+            },
+        )
+    for candidate in _DEFAULT_JSON_PATHS:
+        if Path(candidate).exists():
+            return Path(candidate)
+    return DiagnosticResult(
+        name="dump1090_json",
+        status="ERROR",
+        message="aircraft.json not found",
+        details={
+            "checked_paths": list(_DEFAULT_JSON_PATHS),
+            "hint": "Ensure readsb or dump1090 is running",
+        },
+    )
+
+
+def check_dump1090_json(json_path: str | Path | None = None) -> DiagnosticResult:
+    """Check if decoder JSON output is available and valid (prefer readsb).
+
+    Without ``json_path``, the usual decoder locations are searched. A named
+    file is the only one checked.
+    """
+    located = _locate_aircraft_json(json_path)
+    if isinstance(located, DiagnosticResult):
+        return located
+    path = located
 
     try:
         with path.open("r", encoding="utf-8") as f:
@@ -250,8 +274,11 @@ def check_dump1090_json(
         )
 
 
-def check_rtl_sdr() -> DiagnosticResult:
-    """Check if RTL-SDR is available."""
+def check_rtl_sdr(device: str | None = None) -> DiagnosticResult:
+    """Check if RTL-SDR is available.
+
+    ``device`` names a particular one by serial number or index.
+    """
     rtl_test = shutil.which("rtl_test")
     if not rtl_test:
         return DiagnosticResult(
@@ -263,56 +290,13 @@ def check_rtl_sdr() -> DiagnosticResult:
 
     try:
         # Run rtl_test with timeout to detect device
+        selection = [] if device is None else ["-d", device]
         result = subprocess.run(
-            ["rtl_test", "-t"],
+            ["rtl_test", *selection, "-t"],
             capture_output=True,
             text=True,
             timeout=5,
         )
-        # rtl_test returns 0 even when finding device, check stderr for device info
-        output = result.stdout + result.stderr
-        if "Found" in output and "device" in output.lower():
-            return DiagnosticResult(
-                name="rtl_sdr",
-                status="OK",
-                message="RTL-SDR device detected",
-                details={"output": output[:200]},
-            )
-        elif "No supported" in output or "No device" in output:
-            # Check if device appears via lsusb (may need permissions)
-            lsusb_info = _check_lsusb_for_rtl()
-            
-            if lsusb_info:
-                # Device is in lsusb but rtl_test can't access it
-                return DiagnosticResult(
-                    name="rtl_sdr",
-                    status="WARNING",
-                    message="RTL-SDR device found but not accessible (may be in use)",
-                    details={
-                        "lsusb": lsusb_info,
-                        "hint": "Device appears in lsusb but rtl_test cannot access it.\n"
-                        "  Likely causes:\n"
-                        "  1. Device is in use by dump1090/readsb (expected)\n"
-                        "  2. Need to run with sudo or adjust USB permissions",
-                    },
-                )
-            else:
-                # Device not found anywhere
-                return DiagnosticResult(
-                    name="rtl_sdr",
-                    status="ERROR",
-                    message="No RTL-SDR device found",
-                    details={
-                        "output": output[:200],
-                        "hint": "RTL-SDR device not detected.\n"
-                        "  Troubleshooting steps:\n"
-                        "  1. Check physical connection to USB port\n"
-                        "  2. Try different USB ports (especially root hub ports)\n"
-                        "  3. Run 'lsusb' to see if device appears there\n"
-                        "  4. Check dmesg for device enumeration messages:\n"
-                        "     sudo dmesg | tail -30",
-                    },
-                )
     except subprocess.TimeoutExpired:
         return DiagnosticResult(
             name="rtl_sdr",
@@ -328,6 +312,25 @@ def check_rtl_sdr() -> DiagnosticResult:
             details={},
         )
 
+    # rtl_test returns 0 even when finding device, check stderr for device info
+    output = result.stdout + result.stderr
+    if device is not None and "No matching devices" in output:
+        # rtl_test lists what it found first, so check this before "Found".
+        return DiagnosticResult(
+            name="rtl_sdr",
+            status="ERROR",
+            message=f"RTL-SDR {device!r} not found",
+            details={"output": output[:200]},
+        )
+    if "Found" in output and "device" in output.lower():
+        return DiagnosticResult(
+            name="rtl_sdr",
+            status="OK",
+            message="RTL-SDR device detected",
+            details={"output": output[:200]},
+        )
+    if "No supported" in output or "No device" in output:
+        return _rtl_sdr_not_opened(output)
     return DiagnosticResult(
         name="rtl_sdr",
         status="WARNING",
@@ -336,15 +339,49 @@ def check_rtl_sdr() -> DiagnosticResult:
     )
 
 
+def _rtl_sdr_not_opened(output: str) -> DiagnosticResult:
+    """Explain why ``rtl_test`` found no device: in use, or not connected."""
+    lsusb_info = _check_lsusb_for_rtl()
+    if lsusb_info:
+        # Device is in lsusb but rtl_test can't access it
+        return DiagnosticResult(
+            name="rtl_sdr",
+            status="WARNING",
+            message="RTL-SDR device found but not accessible (may be in use)",
+            details={
+                "lsusb": lsusb_info,
+                "hint": "Device appears in lsusb but rtl_test cannot access it.\n"
+                "  Likely causes:\n"
+                "  1. Device is in use by dump1090/readsb (expected)\n"
+                "  2. Need to run with sudo or adjust USB permissions",
+            },
+        )
+    return DiagnosticResult(
+        name="rtl_sdr",
+        status="ERROR",
+        message="No RTL-SDR device found",
+        details={
+            "output": output[:200],
+            "hint": "RTL-SDR device not detected.\n"
+            "  Troubleshooting steps:\n"
+            "  1. Check physical connection to USB port\n"
+            "  2. Try different USB ports (especially root hub ports)\n"
+            "  3. Run 'lsusb' to see if device appears there\n"
+            "  4. Check dmesg for device enumeration messages:\n"
+            "     sudo dmesg | tail -30",
+        },
+    )
+
+
 def _check_lsusb_for_rtl() -> str | None:
     """Check if RTL-SDR device appears in lsusb output.
-    
+
     Returns device info if found, None otherwise.
     """
     lsusb = shutil.which("lsusb")
     if not lsusb:
         return None
-    
+
     try:
         result = subprocess.run(
             ["lsusb"],
@@ -353,18 +390,18 @@ def _check_lsusb_for_rtl() -> str | None:
             timeout=5,
         )
         output = result.stdout
-        
+
         # Look for common RTL-SDR USB IDs
         # RTL2832U common IDs: 0bda:2832
         # Nooelec Smart: often appears with vendor-specific IDs
         rtl_patterns = ["2832", "RTL", "NESDR", "DVB"]
-        
+
         for line in output.split("\n"):
             if any(pattern in line for pattern in rtl_patterns):
                 return line.strip()
     except (subprocess.SubprocessError, FileNotFoundError):
         pass
-    
+
     return None
 
 
@@ -451,14 +488,87 @@ def check_adsbexchange_services() -> DiagnosticResult:
         )
 
 
+def _readsb_options(text: str) -> list[str]:
+    """Return the configuration lines that are not comments."""
+    return [line for line in text.splitlines() if not line.lstrip().startswith("#")]
+
+
+def _readsb_sdr_type(lines: list[str]) -> str | None:
+    """Return the ``--device-type`` readsb is given; it has no default."""
+    found = [
+        match.group(1).lower()
+        for line in lines
+        for match in _READSB_DEVICE_TYPE.finditer(line)
+    ]
+    return found[-1] if found else None
+
+
+def _readsb_supports_rtlsdr() -> bool | None:
+    """Whether the installed readsb was built to use an RTL-SDR, if known.
+
+    Only its help text is requested, which never starts the decoder.
+    """
+    readsb = shutil.which("readsb")
+    if not readsb:
+        return None
+    try:
+        result = subprocess.run(
+            [readsb, "--help"], capture_output=True, text=True, timeout=10
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    output = result.stdout + result.stderr
+    if "--device-type" not in output:
+        return None
+    return re.search(r"--device-type[ =]rtlsdr", output) is not None
+
+
+def _check_readsb_reception(lines: list[str]) -> tuple[str, str, str] | None:
+    """Find out whether readsb is unable to receive from an RTL-SDR.
+
+    Returns the status, problem, and remedy, or None if there is no problem,
+    including when readsb is deliberately set up for another source.
+    """
+    sdr_type = _readsb_sdr_type(lines)
+    if sdr_type not in (None, "rtlsdr"):
+        return None
+    if sdr_type is None and any("--net-only" in line for line in lines):
+        return None
+
+    supported = _readsb_supports_rtlsdr()
+    if sdr_type == "rtlsdr":
+        if supported is not False:
+            return None
+        return (
+            "ERROR",
+            "readsb is set to use an RTL-SDR, but the installed program has no "
+            "RTL-SDR support",
+            _READSB_NEEDS_SUPPORT,
+        )
+
+    problem = (
+        "readsb has no --device-type, so it opens no SDR and receives only "
+        "from the network"
+    )
+    remedy = (
+        f"add --device-type rtlsdr to the start of RECEIVER_OPTIONS in "
+        f"{READSB_CONFIG}, {_READSB_RESTART}"
+    )
+    if supported is False:
+        problem += "; the installed program also has no RTL-SDR support"
+        return "WARNING", problem, f"{_READSB_NEEDS_SUPPORT}, and {remedy}"
+    return "WARNING", problem, remedy[0].upper() + remedy[1:]
+
+
 def check_readsb_config() -> DiagnosticResult:
     """Check readsb configuration for common issues.
-    
+
     Validates:
+    - Whether it can receive from an SDR at all
     - Device addressing (serial number vs index)
     - Gain settings (auto vs fixed)
     """
-    config_path = Path("/etc/default/readsb")
+    config_path = READSB_CONFIG
     if not config_path.exists():
         return DiagnosticResult(
             name="readsb_config",
@@ -469,53 +579,6 @@ def check_readsb_config() -> DiagnosticResult:
 
     try:
         config_content = config_path.read_text()
-        details: dict[str, Any] = {"issues": []}
-        status = "OK"
-
-        # Check for device indexing (fragile) vs serial number (robust)
-        if "--device 0" in config_content or "--device 1" in config_content:
-            details["issues"].append(
-                "Using device index (--device 0/1) instead of serial number. "
-                "Device indexing is fragile and breaks after USB re-enumeration or thermal events. "
-                "Use --device=<SERIAL> instead (e.g., --device=67411606)."
-            )
-            status = "WARNING"
-        elif "--device=" in config_content and "'--device=" not in config_content:
-            # Likely using serial number, extract it for validation
-            for line in config_content.split("\n"):
-                if "--device=" in line:
-                    details["device_addressing"] = "serial_number (robust)"
-                    break
-
-        # Check for gain auto (can cause thermal issues on RTL-SDR)
-        if "--gain auto" in config_content or "--gain auto-verbose" in config_content:
-            details["issues"].append(
-                "Using auto gain (--gain auto) which can cause excessive power draw and thermal issues. "
-                "Consider fixed gain for stability: --gain 35 or --gain 40 (typical values 20-48)."
-            )
-            status = "WARNING"
-        elif "--gain" in config_content:
-            for line in config_content.split("\n"):
-                if "--gain" in line and "=" in line:
-                    gain_val = line.split("--gain")[-1].split()[0]
-                    details["gain_setting"] = gain_val
-                    break
-
-        if not details["issues"]:
-            return DiagnosticResult(
-                name="readsb_config",
-                status="OK",
-                message="readsb config looks good",
-                details=details,
-            )
-        else:
-            return DiagnosticResult(
-                name="readsb_config",
-                status=status,
-                message=f"readsb config: {len(details['issues'])} issue(s) found",
-                details=details,
-            )
-
     except OSError as exc:
         return DiagnosticResult(
             name="readsb_config",
@@ -524,16 +587,196 @@ def check_readsb_config() -> DiagnosticResult:
             details={},
         )
 
+    details: dict[str, Any] = {"issues": []}
+    for issue in (
+        _device_index_issue(config_content, details),
+        _auto_gain_issue(config_content, details),
+    ):
+        if issue:
+            details["issues"].append(issue)
+    status = "WARNING" if details["issues"] else "OK"
+
+    lines = _readsb_options(config_content)
+    reception = _check_readsb_reception(lines)
+    if reception:
+        status, problem, details["hint"] = reception
+        others = len(details["issues"])
+        details["issues"].insert(0, problem)
+        if others:
+            problem += f" (and {others} other issue(s))"
+        return DiagnosticResult(
+            name="readsb_config", status=status, message=problem, details=details
+        )
+
+    if details["issues"]:
+        return DiagnosticResult(
+            name="readsb_config",
+            status=status,
+            message=f"readsb config: {len(details['issues'])} issue(s) found",
+            details=details,
+        )
+    message = "readsb config looks good"
+    if _readsb_sdr_type(lines) in (None, "none"):
+        message += " (network only: it opens no SDR)"
+    return DiagnosticResult(
+        name="readsb_config", status="OK", message=message, details=details
+    )
+
+
+def _device_index_issue(config_content: str, details: dict[str, Any]) -> str | None:
+    """Return a warning if readsb names its SDR by index, which is fragile."""
+    configured = _READSB_DEVICE.search(config_content)
+    if configured and _looks_like_index(configured.group(1)):
+        return (
+            f"Using device index (--device {configured.group(1)}) instead of serial number. "
+            "Device indexing is fragile and breaks after USB re-enumeration or thermal events. "
+            "Use --device=<SERIAL> instead (e.g., --device=67411606)."
+        )
+    if "--device=" in config_content and "'--device=" not in config_content:
+        # Likely using serial number
+        details["device_addressing"] = "serial_number (robust)"
+    return None
+
+
+def _auto_gain_issue(config_content: str, details: dict[str, Any]) -> str | None:
+    """Return a warning for ``--gain auto``; otherwise note a fixed gain."""
+    if "--gain auto" in config_content:
+        return (
+            "Using auto gain (--gain auto) which can cause excessive power draw and thermal issues. "
+            "Consider fixed gain for stability: --gain 35 or --gain 40 (typical values 20-48)."
+        )
+    for line in config_content.split("\n"):
+        if "--gain" in line and "=" in line:
+            details["gain_setting"] = line.split("--gain")[-1].split()[0]
+            break
+    return None
+
+
+def _readsb_cannot_open(
+    device: str, uses_rtlsdr: bool, supported: bool | None, details: dict[str, Any]
+) -> DiagnosticResult:
+    """Warn that readsb will not open ``device``, and show how to fix that."""
+    message = (
+        f"The installed readsb has no RTL-SDR support, so it cannot open {device!r}"
+        if uses_rtlsdr
+        else f"readsb is not set to use an RTL-SDR, so it does not open {device!r}"
+    )
+    remedy = (
+        f"set --device-type rtlsdr --device {device} in RECEIVER_OPTIONS in "
+        f"{READSB_CONFIG}, {_READSB_RESTART}"
+    )
+    details["hint"] = (
+        f"{_READSB_NEEDS_SUPPORT}, and {remedy}"
+        if supported is False
+        else remedy[0].upper() + remedy[1:]
+    )
+    return DiagnosticResult(
+        name="adsb_device", status="WARNING", message=message, details=details
+    )
+
+
+def _readsb_names_no_device(device: str, details: dict[str, Any]) -> DiagnosticResult:
+    """readsb has no ``--device``, so it opens the first SDR."""
+    if device == "0":
+        return DiagnosticResult(
+            name="adsb_device",
+            status="OK",
+            message="readsb names no device, so it uses the first, as chosen",
+            details=details,
+        )
+    details["hint"] = (
+        f"Add --device {device} to RECEIVER_OPTIONS in {READSB_CONFIG}, "
+        f"{_READSB_RESTART}"
+    )
+    return DiagnosticResult(
+        name="adsb_device",
+        status="WARNING",
+        message=f"readsb names no device, but the ADS-B device is {device!r}",
+        details=details,
+    )
+
+
+def check_readsb_device(device: str) -> DiagnosticResult | None:
+    """Compare the ADS-B RTL-SDR with the one readsb is configured to open.
+
+    ``neo-rx`` does not open the SDR for ADS-B, so it can only report a
+    difference and show what to change. Returns None if there is no readsb
+    configuration to compare.
+    """
+    if not READSB_CONFIG.exists():
+        return None
+    try:
+        text = READSB_CONFIG.read_text()
+    except (OSError, UnicodeError) as exc:
+        return DiagnosticResult(
+            name="adsb_device",
+            status="WARNING",
+            message=f"Cannot read {READSB_CONFIG}: {exc}",
+        )
+
+    lines = _readsb_options(text)
+    details: dict[str, Any] = {"device": device, "readsb_config": str(READSB_CONFIG)}
+    uses_rtlsdr = _readsb_sdr_type(lines) == "rtlsdr"
+    supported = _readsb_supports_rtlsdr()
+    if not uses_rtlsdr or supported is False:
+        return _readsb_cannot_open(device, uses_rtlsdr, supported, details)
+
+    # If the option is repeated, the last one counts.
+    found = [(line, match) for line in lines for match in _READSB_DEVICE.finditer(line)]
+    if not found:
+        return _readsb_names_no_device(device, details)
+
+    line, match = found[-1]
+    configured = match.group(1)
+    details["readsb_device"] = configured
+    if configured == device:
+        return DiagnosticResult(
+            name="adsb_device",
+            status="OK",
+            message=f"readsb is configured for RTL-SDR {device!r}",
+            details=details,
+        )
+    changed = line[: match.start(1)] + device + line[match.end(1) :]
+    details["hint"] = (
+        f"In {READSB_CONFIG} change\n"
+        f"      {line.strip()}\n"
+        f"    to\n"
+        f"      {changed.strip()}\n"
+        "    then run: sudo systemctl restart readsb"
+    )
+    return DiagnosticResult(
+        name="adsb_device",
+        status="WARNING",
+        message=(
+            f"readsb uses --device {configured}, but the ADS-B device is {device!r}"
+        ),
+        details=details,
+    )
+
+
+def check_disk_space() -> DiagnosticResult:
+    """Check free disk space on the ADS-B data directory (HARDENING.md #10)."""
+    data_dir = config_module.get_mode_data_dir("adsb")
+    result = _check_disk_space(data_dir)
+    return DiagnosticResult(
+        name="disk_space",
+        status=result.status.upper(),
+        message=result.message,
+        details=result.details,
+    )
+
 
 def run_diagnostics(
     check_adsbexchange: bool = True,
     json_path: str | Path | None = None,
+    device: str | None = None,
 ) -> DiagnosticsReport:
     """Run all ADS-B diagnostics checks.
 
     Args:
         check_adsbexchange: Include ADS-B Exchange checks
         json_path: Custom path to dump1090 aircraft.json
+        device: RTL-SDR to check, by serial number or index
 
     Returns:
         DiagnosticsReport with all check results
@@ -548,7 +791,12 @@ def run_diagnostics(
         report.checks.append(check_dump1090_json(json_path))
     else:
         report.checks.append(check_dump1090_json())
-    report.checks.append(check_rtl_sdr())
+    report.checks.append(check_rtl_sdr(device))
+    if device is not None:
+        comparison = check_readsb_device(device)
+        if comparison:
+            report.checks.append(comparison)
+    report.checks.append(check_disk_space())
 
     # ADS-B Exchange checks
     if check_adsbexchange:

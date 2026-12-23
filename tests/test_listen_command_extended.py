@@ -4,17 +4,20 @@ from __future__ import annotations
 
 import io
 import logging
+import signal
 from argparse import Namespace
 from queue import Queue
+from types import SimpleNamespace
 from typing import Any, cast
+import wave
 
 import pytest
 
 from neo_aprs.commands import listen
 from neo_core.config import StationConfig
-from neo_rx.radio.capture import AudioCaptureError
+from neo_core.radio.capture import AudioCaptureError
 from neo_aprs.aprs.aprsis_client import APRSISClientError
-from neo_rx.aprs.kiss_client import KISSClientError
+from neo_aprs.aprs.kiss_client import KISSClientError
 
 
 def _patch_signal(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -30,8 +33,49 @@ def _patch_signal(monkeypatch: pytest.MonkeyPatch) -> None:
         _SignalState.handlers[sig] = handler
         return previous
 
-    monkeypatch.setattr(listen.signal, "getsignal", fake_getsignal)
-    monkeypatch.setattr(listen.signal, "signal", fake_signal)
+    monkeypatch.setattr(signal, "getsignal", fake_getsignal)
+    monkeypatch.setattr(signal, "signal", fake_signal)
+
+
+def test_direwolf_output_reader_logs_process_output(caplog) -> None:
+    caplog.set_level(logging.INFO, logger="neo_aprs.commands.listen")
+    process = cast(Any, SimpleNamespace(stdout=io.BytesIO(b"audio level = 52\n")))
+
+    thread = listen._start_direwolf_output_reader(process)
+    assert thread is not None
+    thread.join(timeout=1)
+
+    assert "Direwolf: audio level = 52" in caplog.text
+
+
+def test_pcm_square_sum_handles_signed_16_bit_samples() -> None:
+    assert listen._pcm_square_sum(b"\x00\x00\x00\x40\x00\xc0") == (
+        2 * (16_384**2),
+        3,
+    )
+    assert listen._pcm_square_sum(b"\x01") == (0, 0)
+
+
+def test_open_audio_recording_writes_pcm_wav(tmp_path, monkeypatch) -> None:
+    path = tmp_path / "aprs-audio.wav"
+    monkeypatch.setenv("NEO_RX_APRS_AUDIO_RECORD", str(path))
+
+    recording = listen._open_audio_recording()
+    assert recording is not None
+    recording.writeframesraw(b"\x01\x00\x02\x00")
+    recording.close()
+
+    with wave.open(str(path), "rb") as wav:
+        assert wav.getnchannels() == 1
+        assert wav.getsampwidth() == 2
+        assert wav.getframerate() == listen.AUDIO_SAMPLE_RATE
+        assert wav.readframes(2) == b"\x01\x00\x02\x00"
+
+
+def test_open_audio_recording_is_disabled_by_default(monkeypatch) -> None:
+    monkeypatch.delenv("NEO_RX_APRS_AUDIO_RECORD", raising=False)
+
+    assert listen._open_audio_recording() is None
 
 
 def test_resolve_direwolf_config_prefers_local(tmp_path) -> None:
@@ -301,6 +345,9 @@ def test_run_listen_kiss_unreachable(monkeypatch, tmp_path, caplog) -> None:
         def wait(self, *_args, **_kwargs) -> int:
             return 0
 
+        def poll(self) -> int | None:
+            return None
+
     class DummyKISSClient:
         def __init__(self, *_args, **_kwargs):
             self.closed = False
@@ -382,7 +429,10 @@ def test_run_listen_receive_only_once(monkeypatch, tmp_path, caplog) -> None:
         def kill(self) -> None:
             self.terminated = True
 
-    from neo_rx.aprs.kiss_client import KISSFrame, KISSCommand
+        def poll(self) -> int | None:
+            return None
+
+    from neo_aprs.aprs.kiss_client import KISSFrame, KISSCommand
 
     class DummyKISSClient:
         def __init__(self, *_: object, **__: object) -> None:
@@ -424,7 +474,9 @@ def test_run_listen_receive_only_once(monkeypatch, tmp_path, caplog) -> None:
     assert "Frames processed: 1" in caplog.text
 
 
-def test_apply_software_tocall_before_send(monkeypatch, tmp_path, caplog) -> None:
+def test_gated_packet_destination_is_not_rewritten(
+    monkeypatch, tmp_path, caplog
+) -> None:
     caplog.set_level(logging.INFO, logger="neo_aprs.commands.listen")
     caplog.clear()
     _patch_signal(monkeypatch)
@@ -483,7 +535,10 @@ def test_apply_software_tocall_before_send(monkeypatch, tmp_path, caplog) -> Non
         def kill(self) -> None:
             self.terminated = True
 
-    from neo_rx.aprs.kiss_client import KISSFrame, KISSCommand
+        def poll(self) -> int | None:
+            return None
+
+    from neo_aprs.aprs.kiss_client import KISSFrame, KISSCommand
 
     class DummyKISSClient:
         def __init__(self, *_: object, **__: object) -> None:
@@ -511,6 +566,9 @@ def test_apply_software_tocall_before_send(monkeypatch, tmp_path, caplog) -> Non
         def connect(self) -> None:
             return None
 
+        def check_connection(self) -> None:
+            return None
+
         def send_packet(self, packet: str) -> None:
             sent_packets.append(packet)
 
@@ -530,8 +588,8 @@ def test_apply_software_tocall_before_send(monkeypatch, tmp_path, caplog) -> Non
     )
 
     assert exit_code == 0
-    # ensure we replaced the destination with configured software TOCALL
-    assert sent_packets == ["N0CALL-10>APNEO1,qAR,N0CALL-10:TEST"]
+    # Gated packets keep their destination even with a software TOCALL set.
+    assert sent_packets == ["N0CALL-10>APRS,qAO,N0CALL-10:TEST"]
 
 
 def test_run_listen_aprs_connect_failure(monkeypatch, tmp_path, caplog) -> None:
@@ -627,6 +685,9 @@ def test_run_listen_aprs_connect_failure(monkeypatch, tmp_path, caplog) -> None:
         def kill(self) -> None:
             return None
 
+        def poll(self) -> int | None:
+            return None
+
     class DummyKISSClient:
         def __init__(self, *_: object, **__: object) -> None:
             self.closed = False
@@ -706,6 +767,9 @@ def test_run_listen_timeout_triggers_polling(monkeypatch, tmp_path, caplog) -> N
             return 0
 
         def kill(self) -> None:
+            return None
+
+        def poll(self) -> int | None:
             return None
 
     class DummyKISSClient:
@@ -792,6 +856,9 @@ def test_run_listen_kiss_client_error(monkeypatch, tmp_path, caplog) -> None:
         def kill(self) -> None:
             return None
 
+        def poll(self) -> int | None:
+            return None
+
     class DummyKISSClient:
         def __init__(self, *_: object, **__: object) -> None:
             pass
@@ -826,7 +893,8 @@ def test_run_listen_kiss_client_error(monkeypatch, tmp_path, caplog) -> None:
     exit_code = listen.run_listen(Namespace(config=None, no_aprsis=True))
 
     assert exit_code == 1
-    assert "KISS client error" in caplog.text
+    assert "KISS connection error" in caplog.text
+    assert "giving up" in caplog.text
     assert "Audio pump thread still running after timeout" in caplog.text
 
 
@@ -877,7 +945,10 @@ def test_run_listen_skips_bad_frame(monkeypatch, tmp_path, caplog) -> None:
         def kill(self) -> None:
             return None
 
-    from neo_rx.aprs.kiss_client import KISSCommand, KISSFrame
+        def poll(self) -> int | None:
+            return None
+
+    from neo_aprs.aprs.kiss_client import KISSCommand, KISSFrame
 
     class DummyKISSClient:
         def __init__(self, *_: object, **__: object) -> None:

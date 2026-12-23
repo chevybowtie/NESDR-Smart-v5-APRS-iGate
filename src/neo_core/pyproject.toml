@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "neo-core"
-version = "0.5.0"
+version = "0.6.0"
 description = "Neo-RX core radio and configuration utilities"
 authors = [{ name = "Paul Sturm" }]
 requires-python = ">=3.11"
@@ -15,13 +15,14 @@ classifiers = [
 	"Programming Language :: Python :: 3 :: Only",
 	"Programming Language :: Python :: 3.11",
 	"Programming Language :: Python :: 3.12",
+	"Programming Language :: Python :: 3.13",
 	"Operating System :: POSIX :: Linux",
 	"Topic :: Communications :: Ham Radio"
 ]
 dependencies = [
-	"numpy>=2.0,<3",
+	"numpy>=2.2,<3",
 	"pyrtlsdr>=0.3.0,<0.4",
-	"tomli-w>=1.1,<2",
+	"tomli-w>=1.2,<2",
 ]
 
 [project.urls]
@@ -29,17 +30,14 @@ Homepage = "https://github.com/chevybowtie/NESDR-Smart-v5-APRS-iGate"
 
 [project.optional-dependencies]
 dev = [
-	"pytest>=8.3",
-	"pytest-cov>=5.0",
-	"ruff>=0.6",
+	"pytest>=9.0",
+	"pytest-cov>=7.0",
+	"ruff>=0.14",
 ]
 
 [tool.setuptools]
 package-dir = {"neo_core" = "."}
 packages = ["neo_core", "neo_core._compat", "neo_core.radio"]
-
-[tool.setuptools.package-data]
-neo_core = ["templates/direwolf.conf"]
 
 [tool.pytest.ini_options]
 addopts = "-ra"
@@ -49,3 +47,7 @@ asyncio_mode = "auto"
 [tool.ruff]
 line-length = 88
 src = [".", "../../tests"]
+
+[tool.ruff.lint]
+# Named so that a newer ruff with more default rules does not change the check.
+select = ["E4", "E7", "E9", "F"]

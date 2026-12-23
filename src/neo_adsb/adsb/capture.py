@@ -14,15 +14,21 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Optional, TYPE_CHECKING
+from typing import Callable, Optional
 
-if TYPE_CHECKING:  # pragma: no cover - type-checking only
-    from neo_adsb.adsb.reporter import AdsbExchangeReporter
+from neo_core.publisher import Publisher
+from neo_core.rotation import RotatingJsonlWriter
 
 LOG = logging.getLogger(__name__)
 
 # ADS-B frequency (1090 MHz)
 ADSB_FREQUENCY_HZ = 1_090_000_000
+
+# `adsb_aircraft.jsonl` rotates weekly; override the retention window (in
+# weeks) via this environment variable. See HARDENING.md item 5.
+AIRCRAFT_LOG_RETENTION_ENV_VAR = "NEO_RX_ADSB_LOG_RETENTION_WEEKS"
+
+DEFAULT_MQTT_TOPIC = "neo_rx/adsb/aircraft"
 
 
 @dataclass
@@ -32,6 +38,7 @@ class AircraftState:
     hex_id: str
     flight: str | None = None
     altitude_ft: int | None = None
+    on_ground: bool = False
     ground_speed_kt: float | None = None
     track_deg: float | None = None
     latitude: float | None = None
@@ -57,6 +64,39 @@ class CaptureStats:
     unique_aircraft: int = 0
     max_range_nm: float = 0.0
     max_altitude_ft: int = 0
+
+
+def _parse_altitude(record: dict) -> tuple[int | None, bool]:
+    """Return ``(altitude_ft, on_ground)`` for one decoder aircraft record.
+
+    Decoders report ``alt_baro`` as the string ``"ground"`` for an aircraft on
+    the surface. Geometric altitude is preferred when it is a number; anything
+    that is not a number is treated as unknown.
+    """
+    on_ground = record.get("alt_baro") == "ground"
+    for key in ("alt_geom", "alt_baro"):
+        value = record.get(key)
+        if isinstance(value, (int, float)):
+            return int(value), on_ground
+    return None, on_ground
+
+
+def _update_state(state: AircraftState, ac_data: dict, now: datetime) -> None:
+    """Copy one aircraft's fields from the decoder's JSON into ``state``."""
+    state.flight = ac_data.get("flight", "").strip() or state.flight
+    state.altitude_ft, state.on_ground = _parse_altitude(ac_data)
+    state.ground_speed_kt = ac_data.get("gs")
+    state.track_deg = ac_data.get("track")
+    state.latitude = ac_data.get("lat")
+    state.longitude = ac_data.get("lon")
+    state.vertical_rate_fpm = ac_data.get("baro_rate") or ac_data.get("geom_rate")
+    state.squawk = ac_data.get("squawk")
+    state.rssi_db = ac_data.get("rssi")
+    state.seen_s = ac_data.get("seen", 0.0)
+    state.seen_pos_s = ac_data.get("seen_pos")
+    state.messages = ac_data.get("messages", 0)
+    state.category = ac_data.get("category")
+    state.last_seen = now
 
 
 class Dump1090Client:
@@ -112,23 +152,7 @@ class Dump1090Client:
                     self._aircraft[hex_id] = state
                     self._stats.unique_aircraft += 1
 
-                # Update state from JSON data
-                state.flight = ac_data.get("flight", "").strip() or state.flight
-                state.altitude_ft = ac_data.get("alt_geom") or ac_data.get("alt_baro")
-                state.ground_speed_kt = ac_data.get("gs")
-                state.track_deg = ac_data.get("track")
-                state.latitude = ac_data.get("lat")
-                state.longitude = ac_data.get("lon")
-                state.vertical_rate_fpm = ac_data.get("baro_rate") or ac_data.get(
-                    "geom_rate"
-                )
-                state.squawk = ac_data.get("squawk")
-                state.rssi_db = ac_data.get("rssi")
-                state.seen_s = ac_data.get("seen", 0.0)
-                state.seen_pos_s = ac_data.get("seen_pos")
-                state.messages = ac_data.get("messages", 0)
-                state.category = ac_data.get("category")
-                state.last_seen = now
+                _update_state(state, ac_data, now)
 
                 # Update stats
                 self._stats.total_messages += state.messages
@@ -188,8 +212,7 @@ class Dump1090Client:
 class AdsbCapture:
     """Orchestrate ADS-B capture using dump1090/readsb backend.
 
-    This class manages a background thread that monitors dump1090 JSON output
-    and optionally reports to ADS-B Exchange.
+    This class manages a background thread that monitors dump1090 JSON output.
     """
 
     def __init__(
@@ -197,8 +220,7 @@ class AdsbCapture:
         json_path: str | Path = "/run/dump1090-fa/aircraft.json",
         poll_interval_s: float = 1.0,
         data_dir: Path | None = None,
-        publisher: Optional[object] = None,
-        reporter: "AdsbExchangeReporter | None" = None,
+        publisher: Optional[Publisher] = None,
         station_config: Optional[object] = None,
     ) -> None:
         self._client = Dump1090Client(
@@ -211,8 +233,10 @@ class AdsbCapture:
         self._data_dir = Path(data_dir) if data_dir is not None else Path("./data")
         self._data_dir.mkdir(parents=True, exist_ok=True)
         self._aircraft_file = self._data_dir / "adsb_aircraft.jsonl"
+        self._aircraft_writer = RotatingJsonlWriter(
+            self._aircraft_file, retention_env_var=AIRCRAFT_LOG_RETENTION_ENV_VAR
+        )
         self._publisher = publisher
-        self._reporter = reporter
         self._station_config = station_config
         self._callbacks: list[Callable[[list[AircraftState]], None]] = []
         self._consecutive_empty = 0
@@ -246,6 +270,7 @@ class AdsbCapture:
             self._thread.join(timeout=5)
             if self._thread.is_alive():
                 LOG.warning("ADS-B capture thread did not stop cleanly")
+        self._aircraft_writer.close()
 
     def is_running(self) -> bool:
         """Return True if the capture thread is running."""
@@ -255,6 +280,47 @@ class AdsbCapture:
         """Return the underlying dump1090 client."""
         return self._client
 
+    def _log_json_file_state(self) -> None:
+        """Log the size and age of aircraft.json (debug only)."""
+        try:
+            stat = self._client.json_path.stat()
+        except FileNotFoundError:
+            LOG.debug("aircraft.json not found at %s", self._client.json_path)
+            return
+        mtime = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat()
+        LOG.debug("aircraft.json: size=%d bytes, mtime=%s", stat.st_size, mtime)
+
+    def _handle_aircraft(self, aircraft: list[AircraftState]) -> None:
+        """Log, publish and pass on the aircraft of one poll; warn if there are none."""
+        if not aircraft:
+            self._consecutive_empty += 1
+            if self._consecutive_empty in (5, 15, 30):
+                LOG.warning(
+                    "No aircraft detected for %d consecutive polls (%.0fs). "
+                    "Check: (1) decoder running: systemctl status readsb dump1090-fa, "
+                    "(2) SDR connected: rtl_test -t, "
+                    "(3) antenna connected and positioned for line-of-sight",
+                    self._consecutive_empty,
+                    self._consecutive_empty * self._poll_interval_s,
+                )
+            return
+
+        if self._consecutive_empty > 0:
+            LOG.info(
+                "Aircraft stream resumed after %d empty polls",
+                self._consecutive_empty,
+            )
+        self._consecutive_empty = 0
+
+        self._log_aircraft(aircraft)
+        if self._publisher:
+            self._publish_aircraft(aircraft)
+        for callback in self._callbacks:
+            try:
+                callback(aircraft)
+            except Exception as exc:
+                LOG.warning("Callback error: %s", exc)
+
     def _capture_loop(self) -> None:
         """Main capture loop running in background thread."""
         LOG.info("ADS-B capture loop started")
@@ -263,58 +329,12 @@ class AdsbCapture:
 
         while not self._stop_event.is_set():
             try:
-                # Debug logging for JSON file state
                 if LOG.isEnabledFor(logging.DEBUG):
-                    try:
-                        stat = self._client.json_path.stat()
-                        mtime = datetime.fromtimestamp(
-                            stat.st_mtime, tz=timezone.utc
-                        ).isoformat()
-                        LOG.debug(
-                            "aircraft.json: size=%d bytes, mtime=%s",
-                            stat.st_size,
-                            mtime,
-                        )
-                    except FileNotFoundError:
-                        LOG.debug(
-                            "aircraft.json not found at %s", self._client.json_path
-                        )
+                    self._log_json_file_state()
 
                 aircraft = self._client.poll()
                 LOG.debug("Decoded %d aircraft records", len(aircraft))
-
-                if aircraft:
-                    if self._consecutive_empty > 0:
-                        LOG.info(
-                            "Aircraft stream resumed after %d empty polls",
-                            self._consecutive_empty,
-                        )
-                    self._consecutive_empty = 0
-
-                    # Log aircraft to file
-                    self._log_aircraft(aircraft)
-
-                    # Publish via MQTT if configured
-                    if self._publisher:
-                        self._publish_aircraft(aircraft)
-
-                    # Notify callbacks
-                    for callback in self._callbacks:
-                        try:
-                            callback(aircraft)
-                        except Exception as exc:
-                            LOG.warning("Callback error: %s", exc)
-                else:
-                    self._consecutive_empty += 1
-                    if self._consecutive_empty in (5, 15, 30):
-                        LOG.warning(
-                            "No aircraft detected for %d consecutive polls (%.0fs). "
-                            "Check: (1) decoder running: systemctl status readsb dump1090-fa, "
-                            "(2) SDR connected: rtl_test -t, "
-                            "(3) antenna connected and positioned for line-of-sight",
-                            self._consecutive_empty,
-                            self._consecutive_empty * self._poll_interval_s,
-                        )
+                self._handle_aircraft(aircraft)
 
                 # Periodically clear stale aircraft
                 if time.monotonic() - last_stale_check > stale_check_interval:
@@ -334,22 +354,22 @@ class AdsbCapture:
         """Log aircraft state to JSON-lines file."""
         try:
             now = datetime.now(timezone.utc).isoformat()
-            with self._aircraft_file.open("a", encoding="utf-8") as f:
-                for ac in aircraft:
-                    record = {
-                        "timestamp": now,
-                        "hex": ac.hex_id,
-                        "flight": ac.flight,
-                        "altitude_ft": ac.altitude_ft,
-                        "ground_speed_kt": ac.ground_speed_kt,
-                        "track_deg": ac.track_deg,
-                        "latitude": ac.latitude,
-                        "longitude": ac.longitude,
-                        "squawk": ac.squawk,
-                        "rssi_db": ac.rssi_db,
-                        "messages": ac.messages,
-                    }
-                    f.write(json.dumps(record) + "\n")
+            for ac in aircraft:
+                record = {
+                    "timestamp": now,
+                    "hex": ac.hex_id,
+                    "flight": ac.flight,
+                    "altitude_ft": ac.altitude_ft,
+                    "on_ground": ac.on_ground,
+                    "ground_speed_kt": ac.ground_speed_kt,
+                    "track_deg": ac.track_deg,
+                    "latitude": ac.latitude,
+                    "longitude": ac.longitude,
+                    "squawk": ac.squawk,
+                    "rssi_db": ac.rssi_db,
+                    "messages": ac.messages,
+                }
+                self._aircraft_writer.write_line(json.dumps(record))
         except OSError as exc:
             LOG.warning("Failed to log aircraft: %s", exc)
 
@@ -358,18 +378,18 @@ class AdsbCapture:
         if not self._publisher:
             return
         try:
-            topic = getattr(self._publisher, "topic", "neo_rx/adsb/aircraft")
+            topic = getattr(self._publisher, "topic", None) or DEFAULT_MQTT_TOPIC
             count = 0
             for ac in aircraft:
-                payload = json.dumps(
-                    {
-                        "hex": ac.hex_id,
-                        "flight": ac.flight,
-                        "altitude_ft": ac.altitude_ft,
-                        "latitude": ac.latitude,
-                        "longitude": ac.longitude,
-                    }
-                )
+                # The publisher does the JSON encoding.
+                payload = {
+                    "hex": ac.hex_id,
+                    "flight": ac.flight,
+                    "altitude_ft": ac.altitude_ft,
+                    "on_ground": ac.on_ground,
+                    "latitude": ac.latitude,
+                    "longitude": ac.longitude,
+                }
                 self._publisher.publish(topic, payload)
                 count += 1
             if logging.getLogger(__name__).isEnabledFor(logging.DEBUG):

@@ -1,17 +1,18 @@
 ## Future Features & Configuration Options
 
+### WSPR: make it work (currently experimental)
+* Fix the [WSPR known problems](wspr.md#known-problems), starting with the decoder input and output formats
+
 ### WSPR Features
 * **Auto-upload to WSPRnet**: Implement `wspr_auto_upload` config option to automatically upload decoded spots to WSPRnet database
 * **WSPR spot metadata**: Include station location (`latitude`, `longitude`, `altitude_m`) in spot data when available
 
 ### APRS Transmit Features  
-* **APRS beaconing**: Implement transmit functionality using `beacon_comment` and `software_tocall` config options
-* **Position reports**: Include configured location data in APRS packets
+* **APRS beaconing over RF**: Transmit beacons on air (the APRS-IS position beacon is implemented)
+* **Position reports**: Include `altitude_m` in the position beacon
 
 ### Configuration Options (Defined but Not Yet Used)
 * `altitude_m`: Station altitude for APRS/WSPR metadata
-* `beacon_comment`: APRS beacon comment text  
-* `software_tocall`: APRS software identifier
 * `wspr_auto_upload`: Automatic WSPRnet upload flag
 
 ## Best Practices & Tooling
@@ -32,15 +33,13 @@ Extensive user interactivity logic makes unit testing difficult; consider isolat
 
 ## Dependency Modernization (`pyproject.toml`)
 Recommendations
-Recommendations
 * Update stanza (example):
 ```
 numpy = ">=2.0,<3"
 pyrtlsdr = ">=0.3.0,<0.4"
-aprslib = ">=0.7.2,<0.9"  # relaxed because aprslib>=0.8 is not available on PyPI as of Oct 2025
+requests = ">=2.32,<3"
 tomli-w = ">=1.1,<2"
-pytest = ">=8.3"
-pytest-asyncio = ">=0.23"  # keep if still needed, else drop
+pytest = ">=9.0"
 ```
 * Add dev extras: mypy, black/ruff, pytest-rerunfailures, coverage[toml].
 	- Note: `types-keyring` is not published on PyPI; do not include it in dev extras. Use `keyring` at runtime for secure passcode storage and document typing/stub strategies separately.

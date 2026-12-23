@@ -43,22 +43,11 @@ def test_resolve_config_path_env_override(monkeypatch, tmp_path) -> None:
     assert resolved == path
 
 
-def test_resolve_config_path_legacy_env(monkeypatch, tmp_path) -> None:
-    # Ensure the modern override is absent so the legacy variable is used.
-    monkeypatch.delenv(config_module.CONFIG_ENV_VAR, raising=False)
-    legacy_path = tmp_path / "legacy.toml"
-    monkeypatch.setenv(config_module.LEGACY_CONFIG_ENV_VAR, str(legacy_path))
-
-    resolved = config_module.resolve_config_path()
-
-    assert resolved == legacy_path
-
-
-def test_get_config_dir_prefers_existing_legacy(monkeypatch, tmp_path) -> None:
+def test_old_neo_igate_names_are_ignored(monkeypatch, tmp_path) -> None:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    legacy_dir = tmp_path / config_module.LEGACY_CONFIG_DIR_NAME
-    legacy_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.delenv(config_module.CONFIG_ENV_VAR, raising=False)
+    monkeypatch.setenv("NEO_IGATE_CONFIG_PATH", str(tmp_path / "old.toml"))
+    (tmp_path / "neo-igate").mkdir()
 
-    resolved = config_module.get_config_dir()
-
-    assert resolved == legacy_dir
+    assert config_module.get_config_dir() == tmp_path / "neo-rx"
+    assert config_module.resolve_config_path() == tmp_path / "neo-rx" / "config.toml"

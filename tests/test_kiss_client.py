@@ -47,7 +47,7 @@ def _start_kiss_server(payloads: list[bytes] | None) -> tuple[int, threading.Thr
 
 
 def _make_frame(port: int, payload: bytes) -> bytes:
-    header = bytes([(port & 0x0F)])
+    header = bytes([(port & 0x0F) << 4])  # port high nibble, DATA command
     body = _kiss_escape(payload)
     return bytes([FEND]) + header + body + bytes([FEND])
 
@@ -112,7 +112,7 @@ def test_kiss_client_send_frame() -> None:
     sent = received_chunks[0]
     assert sent[0] == FEND
     assert sent[-1] == FEND
-    assert sent[1] == 0x03  # port 3, command 0
+    assert sent[1] == 0x30  # port 3, command 0
     assert _kiss_unescape(sent[2:-1]) == payload
 
 
@@ -151,7 +151,7 @@ def test_kiss_client_send_frame_with_command() -> None:
     sent = received_chunks[0]
     assert sent[0] == FEND
     assert sent[-1] == FEND
-    # command nibble 0x1 (TX_DELAY) combined with port 1 -> 0x11
+    # port 1 combined with command 0x1 (TX_DELAY) -> 0x11
     assert sent[1] == 0x11
     assert _kiss_unescape(sent[2:-1]) == payload
 

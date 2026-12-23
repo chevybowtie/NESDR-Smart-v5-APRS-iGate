@@ -1,7 +1,4 @@
-"""Utilities for decoding AX.25 frames carried inside KISS payloads.
-
-Migrated from neo_rx.aprs.ax25.
-"""
+"""Utilities for decoding AX.25 frames carried inside KISS payloads."""
 
 from __future__ import annotations
 from dataclasses import dataclass
@@ -13,17 +10,23 @@ class AX25DecodeError(ValueError):
 
 @dataclass(slots=True)
 class AX25Address:
+    """One address field of an AX.25 frame: callsign, SSID, and the has-been-repeated flag."""
+
     callsign: str
     ssid: int
     has_been_repeated: bool
 
     def to_tnc2(self, include_asterisk: bool = False) -> str:
+        """Format as ``CALL-SSID``, adding ``*`` if asked and the frame was repeated by this address."""
         suffix = f"-{self.ssid}" if self.ssid > 0 else ""
         indicator = "*" if include_asterisk and self.has_been_repeated else ""
         return f"{self.callsign}{suffix}{indicator}"
 
 
 def kiss_payload_to_tnc2(payload: bytes) -> bytes:
+    """Convert an AX.25 UI frame from KISS into TNC2 text (``SRC>DEST,DIGI:info``).
+
+    Raises AX25DecodeError if the frame is too short or is not a UI frame."""
     if len(payload) < 16:
         raise AX25DecodeError("AX.25 frame too short")
     addresses, offset = _parse_address_fields(payload)

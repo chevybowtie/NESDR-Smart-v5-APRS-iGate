@@ -1,15 +1,14 @@
-"""Terminal helpers for optional colorized output and keyboard input.
-
-Migrated from neo_rx.term to neo_core.term.
-"""
+"""Terminal helpers for optional colorized output and keyboard input."""
 
 from __future__ import annotations
 
+import atexit
 import os
 import sys
 import threading
+from collections.abc import Callable, Mapping
 from queue import Queue, Empty
-from typing import Literal
+from typing import Any, Literal
 
 ColorLevel = Literal["ok", "warning", "error", "info"]
 
@@ -23,6 +22,7 @@ _ANSI = {
 
 
 def supports_color() -> bool:
+    """Return True if output should be coloured: not ``NO_COLOR``, and a terminal."""
     if os.getenv("NO_COLOR"):
         return False
     return sys.stdout.isatty()
@@ -35,6 +35,7 @@ def _color_wrap(text: str, code: str, enabled: bool) -> str:
 
 
 def status_label(level: ColorLevel, *, enabled: bool = True) -> str:
+    """Return a fixed-width label such as ``[OK     ]`` for ``level``, coloured if ``enabled``."""
     normalized = level.lower()
     if normalized == "ok":
         return _color_wrap("[OK     ]", "green", enabled)
@@ -43,10 +44,6 @@ def status_label(level: ColorLevel, *, enabled: bool = True) -> str:
     if normalized == "error":
         return _color_wrap("[ERROR  ]", "red", enabled)
     return _color_wrap("[INFO   ]", "blue", enabled)
-
-
-def color_text(text: str, *, color: str = "blue", enabled: bool = True) -> str:
-    return _color_wrap(text, color, enabled)
 
 
 def start_keyboard_listener(
@@ -62,7 +59,7 @@ def start_keyboard_listener(
 
     The worker thread runs until stop_event is set, reading keypresses with
     select() and pushing them to command_queue. Terminal settings are restored
-    on thread exit.
+    when the thread exits, or when the program exits while it is still running.
 
     Args:
         stop_event: Signal to stop the listener thread.
@@ -74,8 +71,7 @@ def start_keyboard_listener(
     """
     # Guard against test monkeypatching that removes Event.wait
     try:
-        test_event = threading.Event()
-        if not hasattr(test_event, "wait"):
+        if not hasattr(threading.Event(), "wait"):
             return None
     except Exception:
         return None
@@ -83,6 +79,32 @@ def start_keyboard_listener(
     if not sys.stdin.isatty():
         return None
 
+    terminal = _enter_cbreak_mode()
+    if terminal is None:
+        return None
+    select_module, restore_terminal = terminal
+
+    def worker() -> None:
+        try:
+            _forward_keypresses(select_module, stop_event, command_queue)
+        finally:
+            restore_terminal()
+            atexit.unregister(restore_terminal)
+
+    # The worker is a daemon thread, so its cleanup is skipped if the program
+    # exits while it is still running; this covers that case.
+    atexit.register(restore_terminal)
+    thread = threading.Thread(target=worker, name=name, daemon=True)
+    thread.start()
+    return thread
+
+
+def _enter_cbreak_mode() -> tuple[Any, Callable[[], None]] | None:
+    """Put stdin in cbreak mode, so single keypresses can be read.
+
+    Returns the ``select`` module and a function that restores the terminal, or
+    None if the modules are unavailable or the terminal cannot be set up.
+    """
     try:
         import select
         import termios
@@ -92,64 +114,43 @@ def start_keyboard_listener(
 
     try:
         fd = sys.stdin.fileno()
-    except (OSError, ValueError):
-        return None
-
-    try:
         old_settings = termios.tcgetattr(fd)
-    except termios.error:
-        return None
-
-    try:
         tty.setcbreak(fd)
-    except termios.error:
+    except (OSError, ValueError, termios.error):
         return None
 
-    def worker() -> None:
+    def restore_terminal() -> None:
         try:
-            while not stop_event.is_set():
-                try:
-                    readable, _, _ = select.select([sys.stdin], [], [], 0.1)
-                except (OSError, ValueError):
-                    break
-                if sys.stdin in readable:
-                    try:
-                        ch = sys.stdin.read(1)
-                    except (OSError, ValueError):
-                        break
-                    if ch:
-                        command_queue.put(ch)
-        finally:
-            try:
-                termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
-            except termios.error:
-                pass
+            termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
+        except termios.error:
+            pass
 
-    thread = threading.Thread(target=worker, name=name, daemon=True)
-    thread.start()
-    return thread
+    return select, restore_terminal
 
 
-def drain_command_queue(queue: Queue[str]) -> list[str]:
-    """Drain all pending commands from the queue without blocking.
-
-    Returns:
-        List of command strings (single characters).
-    """
-    commands = []
-    while True:
+def _forward_keypresses(
+    select_module: Any, stop_event: threading.Event, command_queue: Queue[str]
+) -> None:
+    """Read keypresses from stdin into ``command_queue`` until ``stop_event`` is set."""
+    while not stop_event.is_set():
         try:
-            commands.append(queue.get_nowait())
-        except Empty:
+            readable, _, _ = select_module.select([sys.stdin], [], [], 0.1)
+        except (OSError, ValueError):
             break
-    return commands
+        if sys.stdin in readable:
+            try:
+                ch = sys.stdin.read(1)
+            except (OSError, ValueError):
+                break
+            if ch:
+                command_queue.put(ch)
 
 
 def process_commands(
     queue: Queue[str],
-    handlers: dict[str, "callable"],
+    handlers: Mapping[str, Callable[[], object]],
     *,
-    default: "callable" | None = None,
+    default: Callable[[], object] | None = None,
 ) -> None:
     """Drain queue and dispatch to handlers by single-character key.
 

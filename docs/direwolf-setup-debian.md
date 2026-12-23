@@ -1,6 +1,6 @@
 # Direwolf Installation and Setup (Debian)
 
-These steps install Direwolf on a Debian-based system (tested on Debian 12 "Bookworm") and prepare it for use with the `neo-rx` CLI.
+These steps install Direwolf on a Debian-based system (tested on Debian 13 "Trixie"; should also work on Debian 12 "Bookworm") and prepare it for use with the `neo-rx` CLI.
 
 ## 1. Install Packages
 
@@ -39,17 +39,20 @@ Either run the CLI onboarding (which will render the file automatically) or invo
 neo-rx aprs setup
 ```
 
-When `neo-rx aprs setup` completes, accept the prompt to create `direwolf.conf` and the wizard will prefill your callsign, APRS-IS server, passcode, and KISS port values. If you prefer to edit the template manually before rendering, run the setup with `--reset` to overwrite the generated file after editing.
+When `neo-rx aprs setup` completes, accept the prompt to create `direwolf.conf` and the wizard will prefill your callsign and KISS port values. If you prefer to edit the template manually before rendering, run the setup with `--reset` to overwrite the generated file after editing.
 
-Edit the file to confirm your callsign, passcode, latitude/longitude, and beacon text. Leave `ADEVICE stdin null` if you intend to use `rtl_fm` piping via `scripts/run_direwolf.sh`.
+Edit the file to confirm your callsign and KISS port. Leave `ADEVICE stdin null` if you intend to use `rtl_fm` piping via `scripts/run_direwolf.sh`.
 
 Key fields to update:
 
 - `MYCALL` – your APRS callsign with SSID (e.g., `KJ5EVH-10`)
-- `IGLOGIN` – `CALLSIGN PASSCODE` pair for APRS-IS uplink
-- `IGSERVER` – choose a tier 2 server close to you (e.g., `noam.aprs2.net 14580`)
-- `PBEACON` – adjust comment text to describe your station
 - `KISSPORT 8001` – leave as-is unless you plan to change the port for the CLI
+
+Direwolf is only the modem. Do not add `IGSERVER`, `IGLOGIN`, or `sendto=IG`
+beacons: `neo-rx aprs listen` connects to APRS-IS itself and sends the position
+beacon, using the server, passcode, location, and comment in `config.toml`. It
+ignores those lines if present, but running Direwolf separately with them would
+create a second uploader.
 
 ## 5. Run Direwolf with NESDR Audio
 
@@ -111,29 +114,31 @@ To launch Direwolf at boot, create a systemd user unit:
 
 ```
 mkdir -p ~/.config/systemd/user
-cat > ~/.config/systemd/user/nesdr-direwolf.service <<'EOF'
+cat > ~/.config/systemd/user/neo-rx-direwolf.service <<'EOF'
 [Unit]
-Description=NESDR Direwolf gateway
+Description=Neo-RX Direwolf gateway
 After=network-online.target
 
 [Service]
-ExecStart=%h/Documents/projects/nesdr-aprs-igate/scripts/run_direwolf.sh
+ExecStart=%h/path/to/neo-rx/scripts/run_direwolf.sh
 Restart=on-failure
 
 [Install]
 WantedBy=default.target
 EOF
 systemctl --user daemon-reload
-systemctl --user enable --now nesdr-direwolf.service
+systemctl --user enable --now neo-rx-direwolf.service
 ```
 
-Log files still land in `~/.local/share/neo-rx/logs/`. Add a host-level `logrotate` rule (weekly, `rotate 4`, `compress`) targeting `~/.local/share/neo-rx/logs/*.log` so Direwolf and CLI logs expire after four weeks. When running under systemd you have two options:
+Replace `%h/path/to/neo-rx` with the actual location of your clone (or installer target directory, e.g. `~/.local/share/neo-rx`).
+
+The script appends to `~/.local/share/neo-rx/logs/direwolf.log`, which nothing rotates; `neo-rx` rotates its own logs. Add a `logrotate` rule for `direwolf.log` as described under [Log retention](diagnostics.md#log-retention). When running under systemd you have two options:
 
 - Keep `copytruncate` in the `logrotate` stanza so Direwolf keeps writing uninterrupted.
-- Or omit `copytruncate` and add a `postrotate systemctl --user restart nesdr-direwolf.service` block so the service reopens a fresh file when rotation occurs.
+- Or omit `copytruncate` and add a `postrotate systemctl --user restart neo-rx-direwolf.service` block so the service reopens a fresh file when rotation occurs.
 
-Check status with `systemctl --user status nesdr-direwolf.service`. Disable with `systemctl --user disable --now nesdr-direwolf.service`.
+Check status with `systemctl --user status neo-rx-direwolf.service`. Disable with `systemctl --user disable --now neo-rx-direwolf.service`.
 
 ---
 
-Direwolf should now accept KISS TCP connections from the CLI and forward decoded packets to APRS-IS using your credentials. Use `tail -f ~/.local/share/neo-rx/logs/direwolf.log` or `direwolf -t 0` output to monitor packet activity.
+Direwolf should now accept KISS TCP connections and log decoded packets. Run on its own like this, it does not upload anything to APRS-IS; `neo-rx aprs listen` does that (and starts its own Direwolf, so stop this service first). Use `tail -f ~/.local/share/neo-rx/logs/direwolf.log` or `direwolf -t 0` output to monitor packet activity.

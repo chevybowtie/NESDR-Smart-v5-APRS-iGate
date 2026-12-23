@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [ master, develop, 'feature/**' ]
+    branches: [ master, develop, 'feature/**', 'refactor/**' ]
   pull_request:
-    branches: [ master, develop, 'feature/**' ]
+    branches: [ master, develop, 'feature/**', 'refactor/**' ]
 
 jobs:
   test:
@@ -14,10 +14,10 @@ jobs:
         python: [3.11, 3.12, 3.13]
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
 
@@ -34,7 +34,7 @@ jobs:
           sudo ldconfig          
       
       - name: Cache pip
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/pip
           key: ${{ runner.os }}-pip-${{ hashFiles('**/pyproject.toml') }}
@@ -55,6 +55,10 @@ jobs:
       - name: Lint (ruff)
         run: |
           python -m ruff check src tests
+
+      - name: Type check (mypy)
+        run: |
+          python -m mypy src/
 
       - name: Run tests
         run: |
@@ -80,10 +84,10 @@ jobs:
     needs: test
     
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       
       - name: Set up Python
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
       

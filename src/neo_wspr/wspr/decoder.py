@@ -15,13 +15,86 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 from typing import Iterable
 from typing import Iterator, List
 
 LOG = logging.getLogger(__name__)
 
 
+def _log_input_size(path: str) -> None:
+    """Log the size of the IQ file given to wsprd, and warn if it is short."""
+    try:
+        file_size = os.path.getsize(path)
+    except Exception:
+        LOG.debug("Could not stat wsprd temp file for diagnostics")
+        return
+    samples = file_size // 4
+    inferred_secs = samples / 1_200_000.0
+    LOG.info(
+        "wsprd input file %s size=%d bytes -> %d complex samples (%.2f s @1.2e6)",
+        path,
+        file_size,
+        samples,
+        inferred_secs,
+    )
+    if inferred_secs < 100:
+        LOG.warning(
+            "wsprd input duration seems short (%.2fs). wsprd expects ~119s input for WSPR; this may explain missing decodes.",
+            inferred_secs,
+        )
+
+
+def _log_stderr(pipe) -> None:
+    """Copy wsprd's stderr lines to the debug log until the pipe closes."""
+    try:
+        if pipe is None:
+            return
+        for sline in io.TextIOWrapper(pipe, encoding="utf-8", errors="replace"):
+            sline = sline.rstrip("\n")
+            if sline:
+                LOG.debug("wsprd[stderr]: %s", sline)
+    except Exception:
+        LOG.exception("Error reading wsprd stderr")
+
+
+def _make_temp_dir(keep_temp: bool):
+    """Create wsprd's temp directory; return its path and the object that cleans it up.
+
+    With ``keep_temp`` the directory is kept for debugging, so there is no such object.
+    """
+    if keep_temp:
+        return tempfile.mkdtemp(), None
+    ctx = tempfile.TemporaryDirectory()
+    return ctx.name, ctx
+
+
+def _write_iq_file(temp_dir: str, iq_data: bytes) -> str:
+    """Write the IQ samples to a file in ``temp_dir`` and return its path."""
+    with tempfile.NamedTemporaryFile(
+        delete=False, suffix=".c2", dir=temp_dir
+    ) as temp_file:
+        temp_file.write(iq_data)
+        return temp_file.name
+
+
+def _remove_temp_dir(temp_dir: str, ctx, keep_temp: bool) -> None:
+    """Delete wsprd's temp directory, unless it is kept for debugging."""
+    if keep_temp:
+        LOG.info("Preserved wsprd temp dir for debugging: %s", temp_dir)
+        return
+    try:
+        if ctx is not None:
+            ctx.cleanup()
+        else:
+            shutil.rmtree(temp_dir, ignore_errors=True)
+    except Exception:
+        LOG.exception("Failed to cleanup wsprd temp dir: %s", temp_dir)
+
+
 class WsprDecoder:
+    """Runs the ``wsprd`` decoder on IQ samples and parses its output into spots."""
+
     def __init__(self, options: dict | None = None) -> None:
         self.options = options or {}
         self.wsprd_path = self._find_wsprd()
@@ -129,20 +202,8 @@ class WsprDecoder:
             LOG.warning("wsprd binary not found")
             return
 
-        # Create temp directory for wsprd output files. Optionally preserve it for debugging.
-        temp_dir_ctx = None
-        if keep_temp:
-            temp_dir = tempfile.mkdtemp()
-        else:
-            temp_dir_ctx = tempfile.TemporaryDirectory()
-            temp_dir = temp_dir_ctx.name
-
-        # Create temp file for IQ data
-        with tempfile.NamedTemporaryFile(
-            delete=False, suffix=".c2", dir=temp_dir
-        ) as temp_file:
-            temp_file.write(iq_data)
-            temp_file_path = temp_file.name
+        temp_dir, temp_dir_ctx = _make_temp_dir(keep_temp)
+        temp_file_path = _write_iq_file(temp_dir, iq_data)
 
         try:
             if cmd is None:
@@ -164,41 +225,9 @@ class WsprDecoder:
 
             LOG.debug("Started wsprd: %s", cmd)
             LOG.debug("wsprd temp file: %s", temp_file_path)
-            try:
-                file_size = os.path.getsize(temp_file_path)
-                samples = file_size // 4
-                inferred_secs = samples / 1_200_000.0
-                LOG.info(
-                    "wsprd input file %s size=%d bytes -> %d complex samples (%.2f s @1.2e6)",
-                    temp_file_path,
-                    file_size,
-                    samples,
-                    inferred_secs,
-                )
-                if inferred_secs < 100:
-                    LOG.warning(
-                        "wsprd input duration seems short (%.2fs). wsprd expects ~119s input for WSPR; this may explain missing decodes.",
-                        inferred_secs,
-                    )
-            except Exception:
-                LOG.debug("Could not stat wsprd temp file for diagnostics")
+            _log_input_size(temp_file_path)
 
-            # Start a background thread to capture and log stderr from wsprd
-            import threading
-
-            def _log_stderr(pipe):
-                try:
-                    if pipe is None:
-                        return
-                    for sline in io.TextIOWrapper(
-                        pipe, encoding="utf-8", errors="replace"
-                    ):
-                        sline = sline.rstrip("\n")
-                        if sline:
-                            LOG.debug("wsprd[stderr]: %s", sline)
-                except Exception:
-                    LOG.exception("Error reading wsprd stderr")
-
+            # Log wsprd's stderr from a background thread
             stderr_thread = threading.Thread(
                 target=_log_stderr, args=(proc.stderr,), daemon=True
             )
@@ -223,15 +252,4 @@ class WsprDecoder:
                 except Exception:
                     pass
         finally:
-            # Clean up temp directory unless user requested to keep it for debugging
-            if keep_temp:
-                LOG.info("Preserved wsprd temp dir for debugging: %s", temp_dir)
-            else:
-                try:
-                    if temp_dir_ctx is not None:
-                        temp_dir_ctx.cleanup()
-                    else:
-                        # fallback: remove dir if exists
-                        shutil.rmtree(temp_dir, ignore_errors=True)
-                except Exception:
-                    LOG.exception("Failed to cleanup wsprd temp dir: %s", temp_dir)
+            _remove_temp_dir(temp_dir, temp_dir_ctx, keep_temp)

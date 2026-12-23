@@ -16,6 +16,53 @@ from neo_core import config as config_module
 LOG = logging.getLogger(__name__)
 
 
+_DEFAULT_BANDS = (
+    14_080_000,
+    7_080_000,
+    3_572_000,
+    50_294_800,
+    144_489_000,
+    432_500_000,
+)
+
+
+def _capture_fn(band_hz: int, dur: int):
+    """Capture function for scanning: runs wsprd and collects output."""
+    from neo_wspr.wspr.decoder import WsprDecoder
+
+    decoder = WsprDecoder()
+    wsprd_path = decoder.wsprd_path
+    if wsprd_path is None:
+        LOG.warning("wsprd not found; skipping live capture for band %s", band_hz)
+        return []
+    cmd = [wsprd_path]
+    try:
+        proc = subprocess.Popen(
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+        )
+    except Exception:
+        LOG.exception("Failed to start wsprd for band %s", band_hz)
+        return []
+
+    lines = []
+    start = time.time()
+    try:
+        assert proc.stdout is not None
+        while time.time() - start < dur:
+            line = proc.stdout.readline()
+            if not line:
+                if proc.poll() is not None:
+                    break
+                continue
+            lines.append(line)
+    finally:
+        try:
+            proc.terminate()
+        except Exception:
+            pass
+    return lines
+
+
 def run_scan(args: Namespace) -> int:
     """Run multi-band WSPR scan and report activity."""
     cfg_path = getattr(args, "config", None)
@@ -31,48 +78,9 @@ def run_scan(args: Namespace) -> int:
     LOG.info("Running WSPR band-scan")
 
     # Determine bands to scan
-    if cfg and getattr(cfg, "wspr_bands_hz", None):
-        bands = cfg.wspr_bands_hz
-    else:
-        bands = [14_080_000, 7_080_000, 3_572_000, 50_294_800, 144_489_000, 432_500_000]
+    bands: list[int] = getattr(cfg, "wspr_bands_hz", None) or list(_DEFAULT_BANDS)
 
     duration = getattr(cfg, "wspr_capture_duration_s", 120) if cfg else 120
-
-    def _capture_fn(band_hz: int, dur: int):
-        """Capture function for scanning: runs wsprd and collects output."""
-        from neo_wspr.wspr.decoder import WsprDecoder
-
-        decoder = WsprDecoder()
-        wsprd_path = decoder.wsprd_path
-        if wsprd_path is None:
-            LOG.warning("wsprd not found; skipping live capture for band %s", band_hz)
-            return []
-        cmd = [wsprd_path]
-        try:
-            proc = subprocess.Popen(
-                cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
-            )
-        except Exception:
-            LOG.exception("Failed to start wsprd for band %s", band_hz)
-            return []
-
-        lines = []
-        start = time.time()
-        try:
-            assert proc.stdout is not None
-            while time.time() - start < dur:
-                line = proc.stdout.readline()
-                if not line:
-                    if proc.poll() is not None:
-                        break
-                    continue
-                lines.append(line)
-        finally:
-            try:
-                proc.terminate()
-            except Exception:
-                pass
-        return lines
 
     from neo_wspr.wspr import scan as wspr_scan
 

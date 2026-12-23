@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 
-from neo_rx import config as config_module
+from neo_core import config as config_module
 
 LOG = logging.getLogger(__name__)
 

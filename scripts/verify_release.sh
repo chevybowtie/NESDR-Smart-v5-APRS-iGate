@@ -13,7 +13,7 @@ set -euo pipefail
 #  - install packages with extras (direwolf,dev) in dependency order
 #  - run ruff (format/lint) if available
 #  - run pytest
-#  - run mypy (optional, enabled by setting RUN_MYPY=1)
+#  - run mypy
 #  - build wheels for all packages
 
 WD="$(cd "$(dirname "$0")/.." && pwd)"
@@ -61,7 +61,7 @@ echo "  Installing neo-adsb..."
 
 # neo-rx (metapackage, depends on all)
 echo "  Installing neo-rx..."
-"$VENV_DIR/bin/python" -m pip install -e "$WD[dev,all]"
+"$VENV_DIR/bin/python" -m pip install -e "${WD}[dev,all]"
 
 echo "Running ruff (format + lint checks) if available"
 if "$VENV_DIR/bin/python" -m ruff --version >/dev/null 2>&1; then
@@ -74,13 +74,11 @@ echo "Running pytest"
 cd "$WD"
 PYTHONPATH="$WD/src" "$VENV_DIR/bin/python" -m pytest -q
 
-if [ "${RUN_MYPY:-0}" = "1" ]; then
-  echo "Running mypy (RUN_MYPY=1)"
-  "$VENV_DIR/bin/python" -m mypy "$WD/src" || {
-    echo "mypy failed" >&2
-    exit 2
-  }
-fi
+echo "Running mypy"
+"$VENV_DIR/bin/python" -m mypy "$WD/src" || {
+  echo "mypy failed" >&2
+  exit 2
+}
 
 echo "Installing build helper and building wheels for all packages"
 rm -rf "$WD/dist" "$WD/build" "$WD"/*.egg-info "$WD/src"/*/*.egg-info "$WD/src"/*/dist || true
@@ -119,7 +117,9 @@ echo "Running smoke tests from installed artifacts"
 "$VERIFY_VENV/bin/python" -c "import neo_telemetry; print('✓ neo_telemetry import ok')"
 "$VERIFY_VENV/bin/python" -c "import neo_aprs; print('✓ neo_aprs import ok')"
 "$VERIFY_VENV/bin/python" -c "import neo_wspr; print('✓ neo_wspr import ok')"
-"$VERIFY_VENV/bin/python" -c "import neo_rx; print('✓ neo_rx import ok')"
+"$VERIFY_VENV/bin/python" -c "import neo_adsb; print('✓ neo_adsb import ok')"
+# neo-rx is a metapackage with no module of its own; check it is installed.
+"$VERIFY_VENV/bin/python" -c "from importlib.metadata import version; print('✓ neo-rx', version('neo-rx'), 'installed')"
 
 echo "Verifying CLI commands..."
 "$VERIFY_VENV/bin/neo-rx" --help >/dev/null

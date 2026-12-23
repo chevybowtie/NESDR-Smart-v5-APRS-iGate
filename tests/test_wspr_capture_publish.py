@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from neo_wspr.wspr.capture import WsprCapture
+from neo_wspr.wspr.decoder import WsprDecoder
 
 
 class MockPublisher:
@@ -33,7 +34,10 @@ def test_capture_publishes(tmp_path: Path):
         publisher=publisher,
     )
     cap.start()
-    spots = cap.run_capture_cycle(fake_capture_fn)
+    spots = [
+        cap._handle_spot(spot, 14080000)
+        for spot in WsprDecoder().decode_stream(fake_capture_fn(14080000, 10))
+    ]
     cap.stop()
 
     assert len(spots) == 1

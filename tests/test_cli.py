@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import logging.handlers
 from collections.abc import Iterator
 
 import pytest
@@ -15,7 +16,7 @@ except ImportError:
     APRSISClientError = Exception  # type: ignore
 
 try:
-    from neo_rx.aprs.kiss_client import KISSCommand
+    from neo_aprs.aprs.kiss_client import KISSCommand
 except ImportError:
     KISSCommand = object  # type: ignore
 
@@ -29,7 +30,7 @@ except ImportError:
         return None
 
 
-import neo_rx.cli as cli
+import neo_core.cli as cli
 
 
 def test_cli_version_flag(capsys) -> None:
@@ -54,6 +55,7 @@ def test_cli_aprs_listen_help(capsys) -> None:
     assert "--device-id" in captured.out
     assert "--once" in captured.out
     assert "--no-aprsis" in captured.out
+    assert "--verbose" in captured.out
 
 
 def test_cli_wspr_listen_help(capsys) -> None:
@@ -106,14 +108,22 @@ def test_cli_aprs_setup_help(capsys) -> None:
     assert "--non-interactive" in captured.out
 
 
-def test_resolve_log_level_prefers_argument(monkeypatch) -> None:
-    monkeypatch.delenv("NEO_RX_LOG_LEVEL", raising=False)
-    assert cli._resolve_log_level(" 42 ") == 42
+def test_log_level_argument_overrides_env(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("NEO_RX_LOG_LEVEL", "error")
+    monkeypatch.setenv("NEO_RX_DATA_DIR", str(tmp_path))
+
+    cli.main(["adsb", "find-devices", "--log-level", "debug"])
+
+    assert logging.getLogger().getEffectiveLevel() == logging.DEBUG
 
 
-def test_resolve_log_level_falls_back_to_env(monkeypatch) -> None:
+def test_log_level_falls_back_to_env(monkeypatch, tmp_path) -> None:
     monkeypatch.setenv("NEO_RX_LOG_LEVEL", "debug")
-    assert cli._resolve_log_level(None) == logging.DEBUG
+    monkeypatch.setenv("NEO_RX_DATA_DIR", str(tmp_path))
+
+    cli.main(["adsb", "find-devices"])
+
+    assert logging.getLogger().getEffectiveLevel() == logging.DEBUG
 
 
 def test_configure_logging_handles_oserror(monkeypatch) -> None:
@@ -126,21 +136,20 @@ def test_configure_logging_handles_oserror(monkeypatch) -> None:
         def mkdir(self, *_, **__):
             raise OSError("boom")
 
-    broken = BrokenPath()
-    monkeypatch.setattr(cli.config_module, "get_data_dir", lambda: broken)
+    monkeypatch.setattr("neo_core.config.get_data_dir", lambda: BrokenPath())
 
-    calls: dict[str, object] = {}
+    # No --data-dir: _configure_logging falls back to neo_core.config.get_data_dir(),
+    # which is patched to fail; startup must not crash (exit code is whatever
+    # find-devices itself returns, independent of the logging setup failure),
+    # and logging should fall back to the stream-only handler.
+    cli.main(["adsb", "find-devices"])
 
-    def fake_basic_config(**kwargs):
-        calls.update(kwargs)
-
-    monkeypatch.setattr(cli.logging, "basicConfig", fake_basic_config)
-
-    cli._configure_logging(None)
-
-    handlers = calls.get("handlers")
-    assert isinstance(handlers, list)
-    assert len(handlers) == 1
+    file_handlers = [
+        h
+        for h in logging.getLogger().handlers
+        if isinstance(h, logging.handlers.TimedRotatingFileHandler)
+    ]
+    assert not file_handlers
 
 
 def test_main_errors_on_unknown_args(capsys) -> None:
@@ -261,10 +270,11 @@ def test_setup_writes_direwolf_config(tmp_path, monkeypatch) -> None:
     expected_log_dir = tmp_path / "xdg_data" / "neo-rx" / "logs"
 
     assert "MYCALL KJ5EVH-10" in text
-    assert "IGLOGIN KJ5EVH-10 s3cret" in text
-    assert "IGSERVER custom.aprs.net 14580" in text
-    assert "lat=30.123456 long=-97.987654" in text
-    assert 'comment="Test beacon comment"' in text
+    # neo-rx is the only APRS-IS client, so Direwolf gets no uplink settings.
+    assert "IGLOGIN" not in text
+    assert "IGSERVER" not in text
+    assert "PBEACON" not in text
+    assert "s3cret" not in text
     assert "KISSPORT 9001" in text
     assert f"LOGDIR {expected_log_dir}" in text
     assert "{{" not in text  # ensure template placeholders replaced
@@ -322,6 +332,9 @@ def test_listen_command_once(tmp_path, monkeypatch, capsys) -> None:
         def kill(self) -> None:
             self.killed = True
 
+        def poll(self) -> int | None:
+            return None
+
     from neo_aprs.aprs.kiss_client import KISSFrame
 
     class DummyKISSClient:
@@ -354,6 +367,9 @@ def test_listen_command_once(tmp_path, monkeypatch, capsys) -> None:
         def connect(self) -> None:
             self.connected = True
 
+        def check_connection(self) -> None:
+            return None
+
         def send_packet(self, packet: str) -> None:
             self.sent_packets.append(packet)
 
@@ -376,9 +392,9 @@ def test_listen_command_once(tmp_path, monkeypatch, capsys) -> None:
 
     assert exit_code == 0
     assert DummyAPRSClient.instances
-    # Listener adds q-construct; accept packet with qAR appended
+    # Listener adds q-construct; accept packet with qAO appended
     assert DummyAPRSClient.instances[0].sent_packets == [
-        "N0CALL-10>APRS,qAR,N0CALL-10:TEST"
+        "N0CALL-10>APRS,qAO,N0CALL-10:TEST"
     ]
     assert DummyAPRSClient.instances[0].closed is True
 
@@ -447,6 +463,9 @@ def test_listen_reconnect_and_stats(tmp_path, monkeypatch, capsys) -> None:
         def kill(self) -> None:
             self.killed = True
 
+        def poll(self) -> int | None:
+            return None
+
     from neo_aprs.aprs.kiss_client import KISSFrame
 
     class DummyKISSClient:
@@ -484,6 +503,9 @@ def test_listen_reconnect_and_stats(tmp_path, monkeypatch, capsys) -> None:
         def connect(self) -> None:
             self.connected = True
 
+        def check_connection(self) -> None:
+            return None
+
         def send_packet(self, packet: str) -> None:
             if self.instance_id == 0 and not self.sent_packets:
                 time_stub.advance(61)
@@ -511,7 +533,7 @@ def test_listen_reconnect_and_stats(tmp_path, monkeypatch, capsys) -> None:
     assert len(DummyAPRSClient.instances) >= 2
     assert DummyAPRSClient.instances[0].closed is True
     assert DummyAPRSClient.instances[-1].sent_packets == [
-        "N0CALL-10>APRS,qAR,N0CALL-10:SECOND"
+        "N0CALL-10>APRS,qAO,N0CALL-10:SECOND"
     ]
 
 
@@ -533,12 +555,12 @@ def test_diagnostics_command_json(tmp_path, monkeypatch, capsys) -> None:
     monkeypatch.setattr(
         diag,
         "_check_sdr",
-        lambda: diag.Section("SDR", "ok", "mock", {}),
+        lambda *_: diag.Section("SDR", "ok", "mock", {}),
     )
     monkeypatch.setattr(
         diag,
         "_check_direwolf",
-        lambda *_: diag.Section("Direwolf", "warning", "mock", {}),
+        lambda *_, **__: diag.Section("Direwolf", "warning", "mock", {}),
     )
     monkeypatch.setattr(
         diag,

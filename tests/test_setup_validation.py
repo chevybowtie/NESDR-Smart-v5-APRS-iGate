@@ -146,7 +146,9 @@ def test_launch_direwolf_probe_success(tmp_path: Path, monkeypatch, caplog) -> N
     config_dir = tmp_path / "config"
     config_dir.mkdir(parents=True)
     data_dir.mkdir(parents=True)
-    (config_dir / "direwolf.conf").write_text("test", encoding="utf-8")
+    (config_dir / "direwolf.conf").write_text(
+        "MYCALL N0CALL-10\nIGLOGIN N0CALL-10 12345\n", encoding="utf-8"
+    )
 
     monkeypatch.setattr(
         "neo_aprs.commands.setup.config_module.get_data_dir", lambda: data_dir
@@ -157,11 +159,13 @@ def test_launch_direwolf_probe_success(tmp_path: Path, monkeypatch, caplog) -> N
 
     rtl_process = _FakeRtlProcess()
     direwolf_process = _FakeDirewolfProcess()
+    probe_configs: list[str] = []
 
     def fake_popen(cmd, **kwargs):  # type: ignore[no-untyped-def]
         if cmd[0] == "rtl_fm":
             return rtl_process
         if cmd[0] == "direwolf":
+            probe_configs.append(Path(cmd[2]).read_text(encoding="utf-8"))
             log_handle = kwargs.get("stdout")
             assert log_handle is not None
             log_handle.write("Direwolf started\n")
@@ -184,6 +188,8 @@ def test_launch_direwolf_probe_success(tmp_path: Path, monkeypatch, caplog) -> N
 
     assert "[OK     ] Direwolf probe log" in caplog.text
     assert "Frame decoded" in caplog.text
+    # The probe must not let Direwolf log in to APRS-IS.
+    assert probe_configs == ["MYCALL N0CALL-10\n"]
     assert rtl_process.terminated is True
     assert rtl_process.wait_timeouts == [5]
     assert direwolf_process.wait_timeouts == [15]

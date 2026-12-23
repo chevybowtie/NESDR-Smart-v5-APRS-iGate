@@ -18,7 +18,6 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from typing import List
 
 import tomli_w  # type: ignore[import]
 
@@ -31,8 +30,8 @@ try:  # Optional dependency for secure credential storage
     import keyring as _keyring  # type: ignore[import]
     from keyring.errors import KeyringError  # type: ignore[import]
 except ImportError:  # pragma: no cover - keyring not installed
-    _keyring = None
-    KeyringError = Exception
+    _keyring = None  # type: ignore[assignment]
+    KeyringError = Exception  # type: ignore[assignment,misc]
 
 CONFIG_VERSION = 1
 CONFIG_ENV_VAR = "NEO_RX_CONFIG_PATH"
@@ -40,11 +39,11 @@ CONFIG_DIR_NAME = "neo-rx"
 CONFIG_FILENAME = "config.toml"
 KEYRING_SERVICE = "neo-rx"
 KEYRING_SENTINEL = "__KEYRING__"
-LEGACY_CONFIG_ENV_VAR = "NEO_IGATE_CONFIG_PATH"
-LEGACY_CONFIG_DIR_NAME = "neo-igate"
-LEGACY_KEYRING_SERVICE = "neo-igate"
 DATA_DIR_ENV_VAR = "NEO_RX_DATA_DIR"
 INSTANCE_ENV_VAR = "NEO_RX_INSTANCE_ID"
+# Modes that can have an RTL-SDR saved for them, in the ``[devices]`` table.
+DEVICE_MODES = ("aprs", "wspr", "adsb")
+DEVICES_TABLE = "devices"
 
 
 def _xdg_path(env_var: str, default: Path) -> Path:
@@ -54,33 +53,15 @@ def _xdg_path(env_var: str, default: Path) -> Path:
     return default
 
 
-def _preferred_config_dir() -> Path:
+def get_config_dir() -> Path:
+    """Return the directory containing configuration files."""
     default = Path.home() / ".config"
     return _xdg_path("XDG_CONFIG_HOME", default) / CONFIG_DIR_NAME
-
-
-def _legacy_config_dir() -> Path:
-    default = Path.home() / ".config"
-    return _xdg_path("XDG_CONFIG_HOME", default) / LEGACY_CONFIG_DIR_NAME
-
-
-def get_config_dir() -> Path:
-    """Return the directory containing configuration files, preferring the new name."""
-    preferred = _preferred_config_dir()
-    legacy = _legacy_config_dir()
-    if preferred.exists() or not legacy.exists():
-        return preferred
-    return legacy
 
 
 def _preferred_data_dir() -> Path:
     default = Path.home() / ".local" / "share"
     return _xdg_path("XDG_DATA_HOME", default) / CONFIG_DIR_NAME
-
-
-def _legacy_data_dir() -> Path:
-    default = Path.home() / ".local" / "share"
-    return _xdg_path("XDG_DATA_HOME", default) / LEGACY_CONFIG_DIR_NAME
 
 
 def _sanitize_instance_id(value: str) -> str:
@@ -100,9 +81,8 @@ def get_data_dir() -> Path:
 
     Resolution order:
     1) If ``NEO_RX_DATA_DIR`` is set, use it (expanded) as the base.
-    2) Else prefer the new XDG path (``~/.local/share/neo-rx``). If it does not
-       exist, it will be created. The legacy path is no longer used for new
-       runtime data/logs.
+    2) Else use the XDG path (``~/.local/share/neo-rx``). If it does not
+       exist, it will be created.
     3) If ``NEO_RX_INSTANCE_ID`` is set to a non-empty, sanitized value, append
        ``instances/<id>`` to the selected base directory.
     """
@@ -184,9 +164,6 @@ def resolve_config_path(path: str | Path | None = None) -> Path:
     env_path = os.environ.get(CONFIG_ENV_VAR)
     if env_path:
         return Path(env_path).expanduser()
-    legacy_env_path = os.environ.get(LEGACY_CONFIG_ENV_VAR)
-    if legacy_env_path:
-        return Path(legacy_env_path).expanduser()
     return get_config_dir() / CONFIG_FILENAME
 
 
@@ -218,7 +195,7 @@ class StationConfig:
     wspr_grid: str | None = None
     wspr_power_dbm: int = 37
     wspr_uploader_enabled: bool = False
-    upconverter_enabled: bool = True
+    upconverter_enabled: bool = False
     upconverter_lo_offset_hz: int | None = 125_000_000
     mqtt_enabled: bool = False
     mqtt_host: str | None = None
@@ -381,14 +358,88 @@ def save_config(config: StationConfig, path: str | Path | None = None) -> Path:
     if config.passcode_in_keyring:
         _store_passcode_in_keyring(config.callsign, config.passcode)
     config_path = resolve_config_path(path)
-    config_path.parent.mkdir(parents=True, exist_ok=True)
-    toml_text = tomli_w.dumps(config.to_dict())
-    config_path.write_text(toml_text, encoding="utf-8")
+    data = config.to_dict()
+    # Saved devices are not station settings, so carry them over.
     try:
-        os.chmod(config_path, stat.S_IRUSR | stat.S_IWUSR)
+        devices = _read_document(config_path).get(DEVICES_TABLE)
+    except ValueError:  # an unreadable file is being replaced
+        devices = None
+    if devices:
+        data[DEVICES_TABLE] = devices
+    _write_document(config_path, data)
+    return config_path
+
+
+def load_devices(path: str | Path | None = None) -> dict[str, str]:
+    """Return the RTL-SDR saved for each mode, from the ``[devices]`` table.
+
+    The table is read on its own, so it works in a file with no station
+    settings. A missing file means nothing is saved. Raises ValueError if the
+    file or the table cannot be used.
+    """
+    config_path = resolve_config_path(path)
+    table = _read_document(config_path).get(DEVICES_TABLE, {})
+    if not isinstance(table, dict):
+        raise ValueError(f"[{DEVICES_TABLE}] in {config_path} must be a table")
+
+    devices: dict[str, str] = {}
+    for mode in DEVICE_MODES:
+        value = table.get(mode, "")
+        if isinstance(value, bool) or not isinstance(value, (str, int)):
+            raise ValueError(
+                f"[{DEVICES_TABLE}] {mode} in {config_path} must be a serial "
+                "number or index"
+            )
+        if str(value).strip():
+            devices[mode] = str(value).strip()
+    return devices
+
+
+def save_device(mode: str, device: str, path: str | Path | None = None) -> Path:
+    """Save the RTL-SDR for ``mode``, leaving every other setting as it was.
+
+    Raises ValueError, without writing, if the existing file cannot be read.
+    """
+    if mode not in DEVICE_MODES:
+        raise ValueError(f"Unknown mode: {mode}")
+    config_path = resolve_config_path(path)
+    data = _read_document(config_path) or {"version": CONFIG_VERSION}
+    table = data.setdefault(DEVICES_TABLE, {})
+    if not isinstance(table, dict):
+        raise ValueError(f"[{DEVICES_TABLE}] in {config_path} must be a table")
+    table[mode] = device
+    _write_document(config_path, data)
+    return config_path
+
+
+def holds_only_devices(path: Path) -> bool:
+    """True if the file saves devices but has no station settings yet."""
+    try:
+        data = _read_document(path)
+    except ValueError:
+        return False
+    return DEVICES_TABLE in data and "station" not in data
+
+
+def _read_document(path: Path) -> dict[str, Any]:
+    """Return the parsed file, or an empty dictionary if there is none."""
+    try:
+        with path.open("rb") as handle:
+            return tomllib.load(handle)
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"Cannot read {path}: {exc}") from exc
+
+
+def _write_document(path: Path, data: dict[str, Any]) -> None:
+    """Write the file, readable by its owner only."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(tomli_w.dumps(data), encoding="utf-8")
+    try:
+        os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
     except PermissionError:  # pragma: no cover - some FS disallow chmod
         pass
-    return config_path
 
 
 def config_summary(config: StationConfig) -> str:
@@ -423,10 +474,6 @@ def delete_passcode_from_keyring(callsign: str) -> None:
         _keyring.delete_password(KEYRING_SERVICE, callsign)
     except KeyringError:  # pragma: no cover - backend quirks
         pass
-    try:
-        _keyring.delete_password(LEGACY_KEYRING_SERVICE, callsign)
-    except KeyringError:  # pragma: no cover - backend quirks
-        pass
 
 
 def _store_passcode_in_keyring(callsign: str, passcode: str) -> None:
@@ -434,10 +481,6 @@ def _store_passcode_in_keyring(callsign: str, passcode: str) -> None:
         raise ValueError("Keyring backend not available; install 'keyring' package")
     try:
         _keyring.set_password(KEYRING_SERVICE, callsign, passcode)
-        try:
-            _keyring.delete_password(LEGACY_KEYRING_SERVICE, callsign)
-        except KeyringError:  # pragma: no cover - best-effort cleanup
-            pass
     except KeyringError as exc:  # pragma: no cover - backend dependent
         raise ValueError(f"Failed to store passcode in keyring: {exc}") from exc
 
@@ -445,25 +488,10 @@ def _store_passcode_in_keyring(callsign: str, passcode: str) -> None:
 def _retrieve_passcode_from_keyring(callsign: str) -> str:
     if _keyring is None:
         raise ValueError("Keyring backend not available for stored passcode")
-    services_to_try: List[str] = [KEYRING_SERVICE]
-    if LEGACY_KEYRING_SERVICE not in services_to_try:
-        services_to_try.append(LEGACY_KEYRING_SERVICE)
-    last_error: Exception | None = None
-    for service in services_to_try:
-        try:
-            value = _keyring.get_password(service, callsign)
-        except KeyringError as exc:  # pragma: no cover - backend dependent
-            last_error = exc
-            continue
-        if value:
-            if service != KEYRING_SERVICE:
-                try:
-                    _keyring.set_password(KEYRING_SERVICE, callsign, value)
-                except KeyringError:  # pragma: no cover - best-effort migration
-                    pass
-            return value
-    if last_error:
-        raise ValueError(
-            f"Failed to read passcode from keyring: {last_error}"
-        ) from last_error
+    try:
+        value = _keyring.get_password(KEYRING_SERVICE, callsign)
+    except KeyringError as exc:  # pragma: no cover - backend dependent
+        raise ValueError(f"Failed to read passcode from keyring: {exc}") from exc
+    if value:
+        return value
     raise ValueError("No APRS-IS passcode stored in keyring; rerun setup")

@@ -8,7 +8,7 @@ VERSION="2.7.0"
 REPO_URL="https://sourceforge.net/projects/wsjt/files/wsjtx-${VERSION}"
 TAR_URL="${REPO_URL}/wsjtx_${VERSION}_amd64.deb/download"
 TAR_FILE="wsjtx_${VERSION}_amd64.deb"
-INSTALL_DIR="$(pwd)/src/neo_rx/wspr/bin"
+INSTALL_DIR="$(pwd)/src/neo_wspr/wspr/bin"
 
 echo "Downloading WSJT-X v${VERSION}..."
 

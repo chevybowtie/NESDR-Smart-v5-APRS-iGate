@@ -1,4 +1,4 @@
-"""SDR radio abstractions and audio capture utilities."""
+"""Audio capture from the SDR via ``rtl_fm``."""
 
 from neo_core.radio.capture import (
     AudioCaptureError,
