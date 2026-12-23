@@ -4,8 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+- On every push to `master`, CI now moves the `master-latest` tag to that commit and recreates the release as a pre-release named after the commit, so its date, notes and "Source code" downloads match `repo-master.tar.gz`. Before, the tag stayed at an old commit. The workflow can also be run by hand with another tag name, and refuses to publish `master-latest` from any other branch.
+
 ### Fixed
 - `find-devices`, `adsb diagnostics`, `adsb setup` and `aprs setup` no longer crash when `rtl_test` or another tool prints text that is not valid UTF-8, as a dongle with a damaged EEPROM does.
+- `find-devices` no longer suggests `--device=` with nothing after it for a dongle whose serial number is empty.
 
 ## [0.6.0] - 2026-12-22
 
