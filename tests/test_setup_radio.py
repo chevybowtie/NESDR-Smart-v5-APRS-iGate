@@ -314,3 +314,149 @@ def test_setup_saves_the_only_attached_dongle(tmp_path, monkeypatch) -> None:
     assert config_module.load_devices(config_path) == {"aprs": "00000001"}
     saved = config_module.load_config(config_path)
     assert (saved.gain, saved.ppm_correction) == (19.7, -3)
+
+
+# -- Error paths and wizard behaviour ------------------------------------------------
+
+
+def test_parse_probe_skips_gain_values_it_cannot_read() -> None:
+    probe = rtl_test.parse_probe("Supported gain values (3): 1.5 oops 7.0\n")
+
+    assert probe.gains == (1.5, 7.0)
+
+
+def test_probe_sdr_reports_a_run_that_does_not_finish(monkeypatch) -> None:
+    import subprocess
+
+    monkeypatch.setattr(rtl_test.shutil, "which", lambda _name: "/usr/bin/rtl_test")
+
+    def hang(*_a, **_k):
+        raise subprocess.TimeoutExpired("rtl_test", 15)
+
+    monkeypatch.setattr(rtl_test.subprocess, "run", hang)
+
+    assert "did not finish" in (rtl_test.probe_sdr().problem or "")
+
+
+def test_probe_sdr_reports_a_tool_that_cannot_run(monkeypatch) -> None:
+    monkeypatch.setattr(rtl_test.shutil, "which", lambda _name: "/usr/bin/rtl_test")
+
+    def broken(*_a, **_k):
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(rtl_test.subprocess, "run", broken)
+
+    assert "could not run" in (rtl_test.probe_sdr().problem or "")
+
+
+def test_measure_ppm_kills_a_tool_that_ignores_the_interrupt(
+    tmp_path, monkeypatch
+) -> None:
+    script = tmp_path / "rtl_test"
+    script.write_text(
+        "#!/usr/bin/env python3\n"
+        "import signal, time\n"
+        "signal.signal(signal.SIGINT, signal.SIG_IGN)\n"
+        "print('real sample rate: 1 current PPM: 1 cumulative PPM: 1', flush=True)\n"
+        "time.sleep(60)\n"
+    )
+    script.chmod(script.stat().st_mode | stat.S_IXUSR)
+    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
+    monkeypatch.setattr(rtl_test, "_STOP_GRACE_SECONDS", 1)
+
+    assert rtl_test.measure_ppm(None, seconds=1) is None  # only one reading
+
+
+def test_interrupting_the_measurement_skips_it(monkeypatch) -> None:
+    class Interrupted:
+        calls = 0
+        killed = False
+
+        def communicate(self, timeout=None):
+            self.calls += 1
+            if self.calls == 1:
+                raise KeyboardInterrupt
+            return "", None
+
+        def kill(self) -> None:
+            self.killed = True
+
+    process = Interrupted()
+    monkeypatch.setattr(rtl_test.subprocess, "Popen", lambda *_a, **_k: process)
+
+    assert rtl_test.measure_ppm(None, seconds=1) is None
+    assert process.killed
+
+
+def test_ppm_answer_must_be_a_whole_number(monkeypatch, caplog) -> None:
+    replies = iter(["abc", "-4"])
+    prompt = setup._Prompt(None, input_func=lambda _p: next(replies))
+
+    assert prompt.optional_integer("ppm") == -4
+
+
+def test_a_saved_device_is_used_without_offering_to_save(tmp_path, monkeypatch) -> None:
+    from argparse import Namespace
+
+    from neo_core import config as config_module
+
+    config_path = tmp_path / "config.toml"
+    config_module.save_config(_config(), path=config_path)
+    config_module.save_device("aprs", "55555555", config_path)
+    monkeypatch.setattr(setup, "probe_sdr", lambda *_a, **_k: _probe("00000001"))
+    monkeypatch.setattr(setup, "_interactive_prompt", lambda *_a, **_k: _config())
+    monkeypatch.setattr(setup, "_prompt_yes_no", lambda *_a, **_k: pytest.fail("asked"))
+    monkeypatch.setattr(setup, "_prompt_radio_settings", lambda config, *_: config)
+    monkeypatch.setattr(setup, "_maybe_render_direwolf_config", lambda *_: None)
+    monkeypatch.setattr(setup, "_offer_hardware_validation", lambda *_: None)
+    args = Namespace(
+        config=str(config_path),
+        reset=False,
+        non_interactive=False,
+        dry_run=False,
+        device_id=None,
+    )
+
+    assert setup.run_setup(args) == 0
+
+    assert config_module.load_devices(config_path) == {"aprs": "55555555"}
+
+
+def test_a_dry_run_does_not_offer_to_save_a_device(tmp_path, monkeypatch) -> None:
+    from argparse import Namespace
+
+    monkeypatch.setattr(setup, "probe_sdr", lambda *_a, **_k: _probe("00000001"))
+    monkeypatch.setattr(setup, "_interactive_prompt", lambda *_a, **_k: _config())
+    monkeypatch.setattr(setup, "_prompt_yes_no", lambda *_a, **_k: pytest.fail("asked"))
+    monkeypatch.setattr(setup, "_prompt_radio_settings", lambda config, *_: config)
+    args = Namespace(
+        config=str(tmp_path / "config.toml"),
+        reset=False,
+        non_interactive=False,
+        dry_run=True,
+        device_id=None,
+    )
+
+    assert setup.run_setup(args) == 0
+    assert not (tmp_path / "config.toml").exists()
+
+
+def test_cancelling_at_the_radio_questions_saves_nothing(tmp_path, monkeypatch) -> None:
+    from argparse import Namespace
+
+    monkeypatch.setattr(setup, "_interactive_prompt", lambda *_a, **_k: _config())
+
+    def cancel(*_a):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(setup, "_prompt_radio_settings", cancel)
+    args = Namespace(
+        config=str(tmp_path / "config.toml"),
+        reset=False,
+        non_interactive=False,
+        dry_run=False,
+        device_id=None,
+    )
+
+    assert setup.run_setup(args) == 1
+    assert not (tmp_path / "config.toml").exists()

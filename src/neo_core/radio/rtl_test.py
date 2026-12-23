@@ -21,6 +21,9 @@ _CUMULATIVE_PPM = re.compile(r"cumulative PPM:\s*(-?\d+)")
 #: (tens of ppm) and settles over a few minutes.
 DEFAULT_MEASURE_SECONDS = 180
 
+#: How long ``measure_ppm`` waits for the tool to exit after SIGINT before killing it.
+_STOP_GRACE_SECONDS = 15
+
 
 def parse_devices(output: str) -> list[dict[str, str]]:
     """Read the devices from ``rtl_test`` output.
@@ -142,7 +145,7 @@ def measure_ppm(
             output, _ = process.communicate(timeout=seconds)
         except subprocess.TimeoutExpired:
             process.send_signal(signal.SIGINT)
-            output, _ = process.communicate(timeout=15)
+            output, _ = process.communicate(timeout=_STOP_GRACE_SECONDS)
     except subprocess.TimeoutExpired:
         process.kill()
         output, _ = process.communicate()
