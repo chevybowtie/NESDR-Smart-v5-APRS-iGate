@@ -27,8 +27,14 @@ def _parse_devices(output: str) -> list[dict[str, str]]:
             idx, _, device_desc = line.partition(":")
             device = {"index": idx.strip(), "name": device_desc.strip()}
             # Extract serial if present (format: "Manufacturer, Model, SN: 67411606")
-            if "SN:" in device["name"]:
-                device["serial"] = device["name"].split("SN:")[-1].strip()
+            # A damaged EEPROM can leave the serial empty; then there is none.
+            serial = (
+                device["name"].split("SN:")[-1].strip()
+                if "SN:" in device["name"]
+                else ""
+            )
+            if serial:
+                device["serial"] = serial
             devices.append(device)
     return devices
 
