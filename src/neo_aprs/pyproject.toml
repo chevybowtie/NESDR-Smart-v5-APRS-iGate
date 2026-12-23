@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "neo-aprs"
-version = "0.6.1"
+version = "0.7.0"
 description = "Neo-RX APRS iGate functionality"
 authors = [{ name = "Paul Sturm" }]
 requires-python = ">=3.11"
@@ -20,7 +20,7 @@ classifiers = [
 	"Topic :: Communications :: Ham Radio"
 ]
 dependencies = [
-	"neo-core==0.6.1",
+	"neo-core==0.7.0",
 ]
 
 [project.urls]

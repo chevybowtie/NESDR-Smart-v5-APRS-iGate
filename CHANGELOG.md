@@ -4,15 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-### Added
-- `neo-rx aprs follow` shows the end of the APRS log and then each new line as it is written, like `tail -f`, so a listener running as a service can be watched. It follows the log across weekly rotation; `-n` sets the lines to start with and `--frames` shows only decoded frames.
-
-## [0.6.1] - 2026-12-22
+## [0.7.0] - 2026-12-23
 
 ### Changed
 - On every push to `master`, CI now moves the `master-latest` tag to that commit and recreates the release as a pre-release named after the commit, so its date, notes and "Source code" downloads match `repo-master.tar.gz`. Before, the tag stayed at an old commit. The workflow can also be run by hand with another tag name, and refuses to publish `master-latest` from any other branch.
 
 ### Added
+- `neo-rx aprs follow` shows the end of the APRS log and then each new line as it is written, like `tail -f`, so a listener running as a service can be watched. It follows the log across weekly rotation; `-n` sets the lines to start with and `--frames` shows only decoded frames.
 - `neo-rx aprs setup` now asks for the SDR's gain and ppm correction, which it used to leave unset. For an FC0013 tuner it suggests the highest gain step, and it can measure the frequency error for you (about three minutes; the estimate is approximate).
 - `neo-rx aprs setup` now offers to save the attached RTL-SDR's serial number for APRS, or asks which to save if there are several. Before, the choice was saved only with `--device-id`, so the listener chose the device by index and its USB drop-out watch stayed off.
 
