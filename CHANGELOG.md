@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-## [0.6.0] - 2026-12-02
+## [0.6.0] - 2026-12-22
 
 WSPR mode is experimental in this release: it does not currently work end to end (see `docs/wspr.md`).
 
